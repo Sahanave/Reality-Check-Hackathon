@@ -10,12 +10,13 @@ import pyarrow.parquet as pq
 
 from export import CAMS, dump, write_dataset
 from graph import family, jobs_for, run
-from specs import examples, validate
+from specs import examples, fixture_examples, validate
+from training_index import chunk_indices, clean_spans
 
 
 class ValidationTests(unittest.TestCase):
     def test_examples(self):
-        for spec in examples():
+        for spec in (*examples(), *fixture_examples()):
             with self.subTest(spec=spec["id"]):
                 validate(spec)
 
@@ -86,6 +87,19 @@ class GraphTests(unittest.TestCase):
         self.assertEqual([r["node"] for r in records], ["plan", "verify", "rollout", "rollout", "critique", "finish"])
 
 
+class TrainingIndexTests(unittest.TestCase):
+    def test_excludes_chunks_crossing_injection_or_episode_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dump(root / "training_index.json", {"fps": 20, "episodes": [
+                {"start_index": 0, "length": 5, "clean_spans": clean_spans([True, True, False, True, True])},
+                {"start_index": 5, "length": 4, "clean_spans": clean_spans([True, True, True, False])},
+            ]})
+            self.assertEqual(chunk_indices(root, range(2)), [0, 3, 5, 6])
+            self.assertEqual(chunk_indices(root, range(3)), [5])
+            self.assertEqual(chunk_indices(root, [-1, 0]), [1, 4, 6, 7])
+
+
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
 class ExportTests(unittest.TestCase):
     def test_exports_aligned_video_and_masks(self):
@@ -112,6 +126,7 @@ class ExportTests(unittest.TestCase):
             sidecar = json.loads((root / "sidecars/000000.json").read_text())
             self.assertEqual(sidecar["learn"], [False, True])
             self.assertEqual(sidecar["safety"], [safe, safe])
+            self.assertEqual(chunk_indices(root, [0]), [1])
             with self.assertRaisesRegex(ValueError, "unverified rollout"):
                 write_dataset(root, [(source, dict(meta, clamps={"joint_clamp": 1}))])
 

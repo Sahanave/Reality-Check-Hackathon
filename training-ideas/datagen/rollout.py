@@ -14,6 +14,7 @@ from scipy.spatial.transform import Rotation
 from perception.camera_poses import PlacementPoses
 from rc_engine import cell
 from rc_engine.schema import JointDelta
+from rc_engine.tasks.fixture import FIXTURE_BODY
 from rc_engine.tasks.tabletop import TabletopEnv
 from synth.control import ArmController
 from synth.placements import GraspFailure, Placement, Waypoint, placement
@@ -81,9 +82,6 @@ class Poses(PlacementPoses):
         xyz[2] -= cell.BASE_Z
         if name == self.subject:
             xyz += self.error
-        if not self.aliases[name].startswith("bolt"):
-            # Kit asset normal is local +X; placement code expects it in column Z.
-            rot = rot[:, [1, 2, 0]]
         return Pose(xyz, rot)
 
 
@@ -127,6 +125,7 @@ def episode(spec, seed, failure, root):
     started = time.monotonic()
     scene_index = seed // 2 + seed % 2
     task = make_task(spec, scene_index % len(spec["instructions"]))
+    task_goals = {g.part: g for g in task.goals}
     env = CheckedEnv(task)
     rec = Recorder(root)
     events, limits = [], Counter()
@@ -179,8 +178,61 @@ def episode(spec, seed, failure, root):
             high[2] = max(high[2], .12)
             move(Waypoint("retreat", Pose(high, palm.rot), 1., 5), "recover_retract")
 
-        def attempt(goal, perturb=None):
-            nonlocal injected, recovered
+        def fixture_contact(name):
+            expected = {env.part_body[name], env.model.body(FIXTURE_BODY).id}
+            bodies = env.model.geom_bodyid
+            return any({bodies[c.geom1], bodies[c.geom2]} == expected
+                       for c in env.data.contact[:env.data.ncon])
+
+        def retry_seat(goal, waypoint, failure):
+            nonlocal injected
+            event("inject", failure=failure, part=goal.name)
+            injected = True
+            desired, _ = env.seated_pose(task_goals[goal.name])
+            desired[2] -= cell.BASE_Z
+            palm = arm.pose_at(env.data.qpos[:6])
+            held = poses.part(goal.name)
+            offset = palm.rot.T @ (held.pos - palm.pos)
+            rot = Rotation.from_euler("z", 12, degrees=True).as_matrix() @ waypoint.tcp.rot
+            stall = failure == "insertion_stall"
+            target = desired + [0., .012 if stall else .009, 0.] - rot @ offset
+            clearance = .035 if stall and goal.seat.startswith("hex_") else .06
+            trial = target + [0., 0., clearance]
+            move(replace(waypoint, tcp=Pose(trial, rot)), "injected_alignment", False)
+            if stall:
+                for _ in range(30):
+                    actual = arm.pose_at(env.data.qpos[:6])
+                    z = max(target[2] - .003, actual.pos[2] - .004)
+                    if fixture_contact(goal.name):
+                        break
+                    if z >= actual.pos[2] - .0005:
+                        break
+                    trial[2] = z
+                    move(replace(waypoint, tcp=Pose(trial.copy(), rot), settle_steps=8),
+                         "injected_probe", False)
+                if not fixture_contact(goal.name):
+                    height = poses.part(goal.name).pos[2] - desired[2]
+                    raise Rejected(f"misaligned probe did not contact the fixture, height above seat {height:.4f} m")
+            elif fixture_contact(goal.name):
+                raise Rejected("clearance lost before the offset-only retry")
+            actual = arm.pose_at(env.data.qpos[:6])
+            part = poses.part(goal.name)
+            distance = np.linalg.norm(part.pos[:2] - desired[:2])
+            blocked = float(part.pos[2] - desired[2])
+            if distance < .005 or env._goal_ok(task_goals[goal.name]):
+                raise Rejected("insertion misalignment was not established")
+            if stall and blocked < .0025:
+                raise Rejected("fixture contact did not block seating")
+            event("failure_observed", failure=failure, distance_m=float(distance),
+                  height_above_seat_m=blocked, yaw_command_deg=12, fixture_contact=stall)
+            high = actual.pos + [0., 0., .04]
+            move(replace(waypoint, tcp=Pose(high, actual.rot)), "recover_lift")
+            above = waypoint.tcp.pos + [0., 0., .035]
+            move(replace(waypoint, tcp=Pose(above, waypoint.tcp.rot)), "recover_realign")
+
+
+        def attempt(goal, perturb=None, *, after_drop=False):
+            nonlocal injected
             at_start = target_at(goal.name)
             if perturb == "push":
                 event("inject", failure=perturb, part=goal.name)
@@ -227,25 +279,17 @@ def episode(spec, seed, failure, root):
                         raise Rejected("part did not drop")
                     event("failure_observed", failure=perturb)
                     return False
-                if perturb == "seat_offset" and phase == "place_or_insert" and not waypoint.regrasp:
-                    event("inject", failure=perturb, part=goal.name)
-                    injected = True
-                    xyz = waypoint.tcp.pos + [0., .009, 0.]
-                    rot = Rotation.from_euler("z", 12, degrees=True).as_matrix() @ waypoint.tcp.rot
-                    move(replace(waypoint, tcp=Pose(xyz, rot)), "injected_alignment", False)
-                    seat_distance = np.linalg.norm(target_at(goal.name)[:2] - np.array(env.seats[goal.seat].xy))
-                    measured = arm.pose_at(env.data.qpos[:6])
-                    blocked = float(measured.pos[2] - xyz[2])
-                    if seat_distance < .006 or blocked < .0025:
-                        raise Rejected("misaligned insertion did not measurably stall")
-                    event("failure_observed", failure=perturb, distance_m=float(seat_distance), blocked_m=blocked)
-                    # Retreat with the grip closed, then retry normal alignment without releasing at the offset.
-                    high = measured.pos.copy()
-                    high[2] += .06
-                    move(replace(waypoint, tcp=Pose(high, rot)), "recover_lift")
+                if (perturb in ("seat_offset", "insertion_stall") and phase == "place_or_insert"
+                        and not waypoint.regrasp):
+                    retry_seat(goal, waypoint, perturb)
                     perturb = None
                 move(waypoint, "injected_" + phase if perturb in ("perception_noise", "grasp_offset", "wrong_part")
                      else None, learn=perturb not in ("perception_noise", "grasp_offset", "wrong_part"))
+                if after_drop and phase == "lift":
+                    lift = float(target_at(goal.name)[2] - at_start[2])
+                    if lift >= .075:
+                        event("regrasp", part=goal.name, lift_m=lift)
+                        after_drop = False
                 if last.success:
                     break
             return True
@@ -268,7 +312,7 @@ def episode(spec, seed, failure, root):
             poses.error[:] = 0.
             if not complete:
                 release_and_raise()
-                attempt(goal)
+                attempt(goal, after_drop=active_failure in ("drop", "slip"))
             if last.success:
                 break
         for _ in range(30):
@@ -276,7 +320,8 @@ def episode(spec, seed, failure, root):
                 break
             wait(1., "hold", 1)
         success = bool(last.success)
-        recovered = success and any(e["type"] == "failure_observed" for e in events)
+        recovered = (success and any(e["type"] == "failure_observed" for e in events)
+                     and (failure not in ("drop", "slip") or any(e["type"] == "regrasp" for e in events)))
         if recovered:
             event("recovered")
         reason = "success" if success and recovered else "failure not verified" if success else "goals not completed"
@@ -292,6 +337,7 @@ def episode(spec, seed, failure, root):
                 "kept": bool(success and injected and recovered and not env.protective_stop),
                 "success": success, "injected": injected, "recovered": recovered,
                 "reason": reason, "clamps": dict(limits), "protective_stop": env.protective_stop,
+                "goal_first_met": [int(step) for step in env._first_met],
                 "safety_peaks": env.safety_peaks, "wall_s": round(time.monotonic() - started, 3),
                 "variation": asdict(env.episode) if env.episode is not None else None}
     return metadata, rec.rows

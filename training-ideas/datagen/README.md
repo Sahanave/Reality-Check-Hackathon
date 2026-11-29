@@ -8,7 +8,7 @@ Use the official public MuJoCo assets to add coverage and corrective demonstrati
 2. **Plan → validate → roll out → critique → export** with LangGraph. OpenAI proposes specs and paraphrases and reviews observed outcomes. It does not control the arm or set safety limits. Pure-Python validation checks schema, kit, fixture compatibility, engine spawn geometry, and unique round-trip instruction grounding; rechecks grounding after the engine draws and settles each seeded scene. The public variation profile controls cameras, lighting, fixture, and permitted clutter. Do not use private task names, assets, or content.
 3. **Record** simulation with a privileged geometric teacher (same placement primitives and joint planner as the analytical submission, but simulator pose feedback, no learned detector). Inject a biased grasp, loosened grip or release, deliberate pre-insertion misalignment, a wrong distractor pickup, external shove, or biased perceived location. Require a measured failure marker and scorer-confirmed recovery; keep no stop/clamp/nonfinite episode. Setup, arm-origin/flange protection, and measured force/momentum/power checks use the published envelope. An offset is intentionally aborted and retried from above, not forced farther into contact.
 4. **Export** LeRobot v3 directory trees `datasets/train` and `datasets/heldout`, with 20 Hz, left/right/wrist 640×360 H.264, six joints + opening, next **measured** absolute joints + commanded gripper, velocity, timestamps and task metadata. The held-out set reserves goal families and seeds; it is not hidden-task evaluation. Prefer assessing on unseen public-profile scenes and real video too.
-5. Review `report.md` (per-spec acceptance/coverage and frame sheets), `summary.json`, and the raw attempts. A kept episode is still not an endorsement of an injection's bad commands. Sidecars record `events`, `phase`, and per-frame `learn`; **mask affected action rows and any π0.5 training chunk overlapping them**. Stock loaders ignore sidecar masks. Don't mix complete recovery files into unmodified behavior cloning; wire the mask into the training sampler first. Retain unperturbed successful demos as the majority of data and compare with a baseline.
+5. Review `report.md` (per-spec acceptance/coverage and frame sheets), `summary.json`, and the raw attempts. A kept episode is still not an endorsement of an injection's bad commands. Sidecars record `events`, `phase`, and per-frame `learn`. Stock loaders ignore the mask. Use the exported training index as shown below to exclude any chunk that overlaps a masked action or needs action padding. Retain unperturbed successful demos as the majority of data and compare with a baseline.
 
 The existing Kaedim/Project Sim kit meshes and rooms are already in the public bundle; generating substitute fasteners is unnecessary and risks changing dimensions or fit. Use Kaedim assets only where the organizers permit it (e.g. background variation), with attribution; do not replace competition collision meshes. Re-export footage through the official simulation cameras and compare with labeled real examples.
 
@@ -33,6 +33,34 @@ python -m modal volume get rc-recovery-datagen smoke /path/to/work/
 ```
 
 Resume by repeating the same command with the same run ID and output directory. The local SQLite checkpoint saves node state, and each attempt is cached by spec, seed and injection on the Modal volume. Change the run ID for any code, budget, goal, or teacher change. Raise `--rounds` to request iterative adjustments and set `--budget` to cap total attempted rollouts; proposal and critic refusals never bypass validation. Workers use A100/EGL, at most eight concurrently.
+
+For a deterministic fixture check rather than OpenAI-generated proposals:
+
+```sh
+python -m modal run training-ideas/datagen/modal_app.py \
+  --run-id fixture-smoke --fixture --seeds 2 --budget 12
+```
+
+The matrix exercises bolt-first and nut-first orders with a transport drop, an XY/yaw offset at clearance, and a misaligned descent that stops at the fixture rim. A stall only counts after contact is observed while the part is above its seated height. The teacher must then lift, realign, and achieve the full scored sequence.
+
+### Load recovery chunks for training
+
+`training_index.json` stores the clean action ranges per episode in the local shard. Use the checkpoint's **training** action offsets, not the number of actions executed per inference call. For example, the [pinned π0.5 checkpoint](https://huggingface.co/Sahana16/rc-qwen-pi0-weights/blob/08c0ab1ea8151d30c0045a68b1b7b3c88f6a9bca/pi05/config.json) predicts 16 actions; the policy YAML executes only 8.
+
+```python
+from pathlib import Path
+from lerobot.datasets.lerobot_dataset import LeRobotDataset
+from torch.utils.data import Subset
+from training_index import chunk_indices
+
+root = Path("datasets/train")
+offsets = range(16)  # use the checkpoint config's action_delta_indices
+raw = LeRobotDataset("local/recovery", root=root,
+                     delta_timestamps={"action": [i / 20 for i in offsets]})
+clean_training_data = Subset(raw, chunk_indices(root, offsets))
+```
+
+Construct this subset over the full local shard, before shuffling, merging shards, or filtering episodes. For the π0.5 policy, map left/wrist/right to `base_0_rgb`/`left_wrist_0_rgb`/`right_wrist_0_rgb`, as in its actor config. If fitting new normalization statistics, fit them on clean labels rather than the raw export stats.
 
 ### Cost model
 

@@ -88,20 +88,25 @@ def publisher(run_id, rows, gap):
 
 @app.local_entrypoint()
 def main(run_id: str, specs: int = 10, seeds: int = 2, rounds: int = 1, budget: int = 40,
-         output: str = "", coverage: str = "", stub: bool = False):
+         output: str = "", coverage: str = "", stub: bool = False, fixture: bool = False):
     sys.path[:0] = [str(HERE), str(REPO), str(ENGINE)]
     from graph import request, run
-    from specs import FAILURES, examples
+    from specs import FAILURES, examples, fixture_examples
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", run_id):
         raise ValueError("run-id must be a simple name")
     if not (1 <= specs <= 30 and 1 <= seeds <= 64 and 1 <= rounds <= 10 and 1 <= budget <= 2000):
         raise ValueError("invalid run bounds")
     root = Path(output).expanduser() if output else REPO.parent / f"rc-datagen-{run_id}"
     gap = json.loads((Path(coverage) if coverage else HERE / "coverage.json").read_text())
+    if fixture:
+        specs, rounds = 2, 1
     initial = {"gap": gap, "n_specs": specs, "seeds": seeds, "max_rounds": rounds,
                "max_episodes": budget, "criteria": dict.fromkeys(FAILURES, 2)}
 
     def language(node, data):
+        if fixture:
+            return ({"specs": list(fixture_examples())} if node == "plan" else
+                    {"stop": True, "feedback": "Fixed two-order fixture matrix completed."}), {}
         if stub:
             if node == "plan":
                 return {"specs": list(examples())[:data["n_specs"]]}, {}

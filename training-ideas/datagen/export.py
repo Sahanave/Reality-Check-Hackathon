@@ -11,6 +11,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from PIL import Image, ImageDraw
 
+from training_index import clean_spans
+
 
 CAMS = ("left", "right", "wrist")
 FPS = 20
@@ -101,7 +103,7 @@ def write_dataset(root, attempts):
         "pandas_version": "2.2.3"}
     parquet(root, "meta/tasks.parquet", task_table.replace_schema_metadata(
         {b"pandas": json.dumps(metadata).encode()}))
-    episode_data, aggregate = [], {}
+    episode_data, training_index, aggregate = [], [], {}
     offset = 0
     schema = features()
     for ix, (source, meta) in enumerate(attempts):
@@ -144,6 +146,7 @@ def write_dataset(root, attempts):
         episode_data.append(ep)
         dump(root / "sidecars" / f"{ix:06}.json", dict(meta, episode_index=ix, phase=phase,
                                                       learn=learn, safety=safety))
+        training_index.append({"start_index": offset, "length": n, "clean_spans": clean_spans(learn)})
         offset += n
     parquet(root, "meta/episodes/chunk-000/file-000.parquet", pa.Table.from_pylist(episode_data))
     dump(root / "meta/stats.json", {k: summary(np.concatenate(v)) for k, v in aggregate.items()})
@@ -152,6 +155,7 @@ def write_dataset(root, attempts):
          "chunks_size": 1000, "data_files_size_in_mb": 100, "video_files_size_in_mb": 200,
          "fps": FPS, "splits": {"train": f"0:{len(attempts)}"}, "data_path": DATA,
          "video_path": VIDEO, "features": schema})
+    dump(root / "training_index.json", {"fps": FPS, "episodes": training_index})
     return {"episodes": len(attempts), "frames": offset}
 
 

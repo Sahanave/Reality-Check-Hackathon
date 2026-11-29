@@ -10,7 +10,7 @@ from perception.instructions import parse_rules
 from rc_engine.tasks.tabletop import START_POSES, TableTask
 
 
-FAILURES = ("grasp_offset", "slip", "drop", "seat_offset", "wrong_part", "push", "perception_noise")
+FAILURES = ("grasp_offset", "slip", "drop", "seat_offset", "insertion_stall", "wrong_part", "push", "perception_noise")
 PADS = ((.70, -.15), (.70, -.34), (.87, -.07), (.88, -.31))
 ROOMS = ("workshop", "office", "industrial_bay", "real_cell")
 
@@ -92,8 +92,8 @@ def validate(spec):
         raise ValueError("spawn variation exceeds datagen bounds")
     if "wrong_part" in spec["failures"] and len(goals) == len(parts):
         raise ValueError("wrong_part requires a distractor")
-    if "seat_offset" in spec["failures"] and goals[0]["seat"] == "tray":
-        raise ValueError("seat_offset requires a fixture as first goal")
+    if {"seat_offset", "insertion_stall"} & set(spec["failures"]) and goals[0]["seat"] == "tray":
+        raise ValueError("insertion failures require a fixture as first goal")
     if any(len(t) > 300 or re.search(r"\b(red|blue|green|grey|gray|plastic|metal)\b", t, re.I)
            for t in spec["instructions"]):
         raise ValueError("instructions may not select by colour/material")
@@ -151,3 +151,20 @@ def examples():
                                 f"Place the {name} in {destination}."],
                "rooms": list(ROOMS), "jitter_m": .008, "yaw_jitter_deg": 15,
                "failures": list(failures)}
+
+
+def fixture_examples():
+    selections = (
+        ("bolt", "bolt_m16x50", "bore_m16", "M16 bolt", "its matching hole"),
+        ("nut", "nut_m30", "hex_m30", "M30 nut", "its matching hex pocket"),
+    )
+    parts = [{"id": name, "kit": kit, "pose": "lying"} for name, kit, *_ in selections]
+    for pair in (selections, selections[::-1]):
+        a, b = pair
+        yield {"id": f"fixture_{a[0]}_first", "parts": parts,
+               "goals": [{"part": name, "seat": seat} for name, _, seat, *_ in pair],
+               "ordered": True,
+               "instructions": [f"Put the {a[3]} into {a[4]}, then place the {b[3]} in {b[4]}.",
+                                f"Place the {a[3]} in {a[4]} first, then put the {b[3]} in {b[4]}."],
+               "rooms": list(ROOMS), "jitter_m": .008, "yaw_jitter_deg": 15,
+               "failures": ["seat_offset", "insertion_stall", "drop"]}
