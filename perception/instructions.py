@@ -1,0 +1,216 @@
+"""Text-only instructions expressed in the vocabulary of the placement skills."""
+
+from dataclasses import dataclass
+import json
+import re
+
+from .geometry import PARTS, SEATS
+
+
+KINDS = ("bolt", "nut", "washer")
+SIZES = {kind: {part.split("_")[1].split("x")[0] for part in PARTS
+                if part.startswith(kind + "_")} for kind in KINDS}
+DESTINATIONS = {"bolt": ("tray", "matching_bore"),
+                "nut": ("tray", "matching_hex"), "washer": ("tray",)}
+LANDMARKS = ("fixture", *SEATS)
+PICKS = {"any", "smallest", "largest"} | {
+    f"{pick}:{landmark}" for pick in ("nearest", "farthest") for landmark in LANDMARKS
+}
+
+
+@dataclass(frozen=True)
+class Goal:
+    kind: str
+    pick: str
+    size: str | None
+    seat: str
+
+
+@dataclass(frozen=True)
+class GoalSpec:
+    goals: tuple[Goal, ...]
+    ordered: bool
+
+
+def _unique_keys(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate goal spec key")
+    return obj
+
+
+def decode_spec(raw):
+    """Accept only a complete JSON object with supported, compatible goals."""
+    try:
+        obj = json.loads(raw, object_pairs_hook=_unique_keys)
+        if (not isinstance(obj, dict) or set(obj) != {"goals", "ordered"}
+                or type(obj["ordered"]) is not bool
+                or not isinstance(obj["goals"], list)
+                or not 1 <= len(obj["goals"]) <= len(PARTS)):
+            return None
+        goals = []
+        for row in obj["goals"]:
+            if (not isinstance(row, dict) or set(row) != {"kind", "pick", "size", "seat"}
+                    or row["kind"] not in KINDS or row["pick"] not in PICKS
+                    or row["seat"] not in DESTINATIONS[row["kind"]]
+                    or (row["size"] is not None and row["size"] not in SIZES[row["kind"]])):
+                return None
+            goals.append(Goal(**row))
+        return GoalSpec(tuple(goals), obj["ordered"])
+    except (ValueError, TypeError):
+        return None
+
+
+PART = re.compile(r"\b(bolt|nut|washer)s?\b")
+SIZE = re.compile(r"\bm[\s-]*(\d+)(?:\s*[x×]\s*\d+)?\b")
+SMALL = r"\b(?:small(?:er|est)?|short(?:er|est)?)\b"
+LARGE = r"\b(?:larg(?:e|er|est)|big(?:ger|gest)?|long(?:er|est)?)\b"
+SEAT = re.compile(r"\b(tray|holes?|bores?|(?:hex\s+)?(?:pockets?|recess(?:es)?))\b")
+LANDMARK = re.compile(
+    r"\b(near(?:er|est)?|clos(?:er|est)|farth?(?:er|est)|furth(?:er|est))"
+    r"\s+(?:(?:to|from)\s+)?(?:the\s+)?"
+    r"(?:(m[\s-]*\d+)\s+)?(tray|fixture|holes?|bores?|(?:hex\s+)?pockets?)\b"
+)
+
+
+def _goal(text, default_seat=None):
+    reference = LANDMARK.search(text)
+    pick = "any"
+    if reference:
+        direction, size, landmark = reference.groups()
+        landmark = landmark.rstrip("s")
+        if landmark not in ("tray", "fixture"):
+            if not size:
+                return None
+            landmark = ("hex_" if "pocket" in landmark else "bore_") + re.sub(r"[\s-]", "", size)
+        pick = ("nearest:" if direction.startswith(("near", "clos")) else "farthest:") + landmark
+        if pick not in PICKS:
+            return None
+        text = text[:reference.start()] + " " + text[reference.end():]
+    destinations = list(SEAT.finditer(text))
+    if len(destinations) > 1 or not (destinations or default_seat):
+        return None
+    partial = text[:destinations[0].start()] if destinations else text
+    kinds = set(PART.findall(partial))
+    if len(kinds) != 1:
+        return None
+    kind = kinds.pop()
+    sizes = SIZE.findall(text)
+    if len(set(sizes)) > 1:
+        return None
+    size = "m" + sizes[0] if sizes else None
+    if size is not None and size not in SIZES[kind]:
+        return None
+    if destinations:
+        destination = destinations[0][0]
+        seat = ("tray" if destination == "tray" else "matching_bore"
+                if destination.startswith(("hole", "bore")) else "matching_hex")
+    else:
+        seat = default_seat
+    if seat not in DESTINATIONS[kind]:
+        return None
+    if pick == "any":
+        if re.search(SMALL, partial):
+            pick = "smallest"
+        elif re.search(LARGE, partial):
+            pick = "largest"
+    return Goal(kind, pick, size, seat)
+
+
+def _unordered(text):
+    for boundary in re.finditer(r"\band\b|[;,]", text):
+        left, right = text[:boundary.start()].strip(), text[boundary.end():].strip()
+        if not left or not right:
+            continue
+        a, tail = _goal(left), _unordered(right)
+        if tail and a is None and all(goal.seat == "tray" for goal in tail):
+            a = _goal(left, default_seat="tray")
+        if a and tail:
+            return (a, *tail)
+    goal = _goal(text)
+    return (goal,) if goal else ()
+
+
+def parse_rules(instruction):
+    """Parse common part, seat, comparison and temporal expressions."""
+    text = re.sub(r"\s+", " ", instruction.casefold()).strip()
+    if re.search(r"\b(?:not|never|except)\b|n['’]t\b", text):
+        return None
+    for match in re.finditer(r"\b(before|after)\b", text):
+        left, right = text[:match.start()], text[match.end():]
+        initial = not left.strip(" ,.")
+        if initial:
+            left, sep, right = right.partition(",")
+            if not sep:
+                continue
+        a, b = _unordered(left), _unordered(right)
+        if a and b:
+            reverse = (match[0] == "after") != initial
+            return GoalSpec(b + a if reverse else a + b, True)
+    text = re.sub(r"\band\s+(?=then\b)", "", text)
+    chunks = re.split(r"\b(?:then|next|finally|second)\b", text)
+    chunks = [chunk.strip(" ,.;") for chunk in chunks if chunk.strip(" ,.;")]
+    if len(chunks) == 1 and re.search(r"\bfirst\b", text):
+        candidates = re.split(r"[.;,]|\band\b", chunks[0], maxsplit=1)
+        if len(candidates) == 2 and all(_goal(chunk) for chunk in candidates):
+            chunks = candidates
+    goals = [_unordered(chunk) for chunk in chunks]
+    if not goals or not all(goals):
+        return None
+    flat = tuple(goal for group in goals for goal in group)
+    return GoalSpec(flat, len(chunks) > 1 or
+                    (len(flat) > 1 and bool(re.search(r"\bfirst\b", text))))
+
+
+SYSTEM_PROMPT = (
+    'Translate a tabletop placement instruction to one JSON object only. '
+    'Use {"goals":[{"kind":"bolt","pick":"any","size":null,"seat":"tray"}],"ordered":false}. '
+    'The only kinds are bolt, nut, washer. Seat must be exactly "tray", "matching_bore" '
+    '(any bolt hole) or "matching_hex" (any nut pocket), never a numbered seat. '
+    'Pick is any, smallest (also shorter), largest (also longer), '
+    'nearest:tray, farthest:tray, nearest:fixture, farthest:fixture, or nearest/farthest:'
+    'bore_m16, bore_m24, bore_m30, hex_m24, hex_m30, hex_m36 for a numbered landmark. '
+    'Only set size if a size is explicitly stated for that goal; use lowercase such as "m24". '
+    '"Smaller", "larger", "matching" and "its own" never imply a particular M size. '
+    'Set ordered true only for explicit sequence. List actions in execution order, not mention order. '
+    'Do not invent a part or destination. If not representable, return {}.'
+)
+EXAMPLES = (
+    ("Drop the bolt closest to the tray into its hole.",
+     '{"goals":[{"kind":"bolt","pick":"nearest:tray","size":null,"seat":"matching_bore"}],"ordered":false}'),
+    ("After putting the M33 washer in the tray, fit the larger nut into its pocket.",
+     '{"goals":[{"kind":"washer","pick":"any","size":"m33","seat":"tray"},{"kind":"nut","pick":"largest","size":null,"seat":"matching_hex"}],"ordered":true}'),
+    ("Put the nut in its pocket after fitting the M24 bolt in its hole.",
+     '{"goals":[{"kind":"bolt","pick":"any","size":"m24","seat":"matching_bore"},{"kind":"nut","pick":"any","size":null,"seat":"matching_hex"}],"ordered":true}'),
+    ("Put the short bolt into its matching hole and the nut into its pocket.",
+     '{"goals":[{"kind":"bolt","pick":"smallest","size":null,"seat":"matching_bore"},{"kind":"nut","pick":"any","size":null,"seat":"matching_hex"}],"ordered":false}'),
+    ("Seat the M36 nut in its matching hex pocket and insert the shorter bolt in its bore.",
+     '{"goals":[{"kind":"nut","pick":"any","size":"m36","seat":"matching_hex"},{"kind":"bolt","pick":"smallest","size":null,"seat":"matching_bore"}],"ordered":false}'),
+)
+
+
+class QwenInstructionParser:
+    def __init__(self, weights):
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        self.torch = torch
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.tokenizer = AutoTokenizer.from_pretrained(weights, local_files_only=True)
+        self.model = AutoModelForCausalLM.from_pretrained(
+            weights, local_files_only=True, dtype="auto").to(self.device).eval()
+
+    def parse(self, instruction):
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        for example, answer in EXAMPLES:
+            messages.extend(({"role": "user", "content": example},
+                             {"role": "assistant", "content": answer}))
+        messages.append({"role": "user", "content": instruction})
+        text = self.tokenizer.apply_chat_template(messages, tokenize=False,
+                                                 add_generation_prompt=True)
+        inputs = self.tokenizer(text, return_tensors="pt", add_special_tokens=False).to(self.device)
+        with self.torch.inference_mode():
+            ids = self.model.generate(**inputs, max_new_tokens=160, do_sample=False,
+                                      temperature=None, top_p=None, top_k=None)
+        return decode_spec(self.tokenizer.decode(ids[0, inputs.input_ids.shape[1]:],
+                                                 skip_special_tokens=True))

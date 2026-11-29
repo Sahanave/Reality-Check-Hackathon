@@ -9,9 +9,10 @@ from threading import Lock
 
 from rc_sdk.policy import Policy
 from synth.control import ArmController
-from synth.placements import Placement
 
 from .camera_poses import CameraPoses
+from .grounding import ground_spec, ground_template
+from .instructions import QwenInstructionParser, parse_rules
 from .kinematics import BASE_Z, HOME_Q, arm_model
 from .tracked_control import TrackedControl
 from .tracked_poses import TrackedPoses
@@ -28,7 +29,8 @@ class Episode:
 
 class TrackedPolicy(Policy):
     def load(self):
-        weights = Path(os.environ.get("RC_WEIGHTS_DIR", "/weights")) / "perception"
+        root = Path(os.environ.get("RC_WEIGHTS_DIR", "/weights"))
+        weights = root / "perception"
         self.camera = CameraPoses(weights=str(weights))
         self.model = arm_model()
         self.lock = Lock()
@@ -39,10 +41,15 @@ class TrackedPolicy(Policy):
         for path in directory.glob("*.json"):
             doc = json.loads(path.read_text())
             self.tasks[doc["task_id"]] = doc
+        self.lm = None
+        if (root / "lm").is_dir():
+            try:
+                self.lm = QwenInstructionParser(root / "lm")
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                print(f"Text parser unavailable ({type(exc).__name__}); using rules", flush=True)
         print(f"Loaded tracked policy from {weights}", flush=True)
 
-    def _episode(self, obs):
-        task, instruction = obs["task_id"], obs["instruction"]
+    def _template(self, task, instruction):
         docs = [self.tasks[task]] if task in self.tasks else self.tasks.values()
         for doc in docs:
             for scene in doc.get("variants", [doc]):
@@ -51,16 +58,48 @@ class TrackedPolicy(Policy):
                 if (task != doc["task_id"] or "variants" in doc) and (
                         instruction not in phrases):
                     continue
-                names = {p["id"]: p["part"] for p in scene["parts"]}
-                poses = TrackedPoses(self.camera.for_scene(names, scene["goals"]))
-                goals = [Placement(g["part"], names[g["part"]], g["seat"])
-                         for g in scene["goals"]]
-                arm = ArmController(self.model, HOME_Q, BASE_Z)
-                driver = TrackedControl(arm, poses, doc["task_id"], goals,
-                                        ordered=scene.get("ordered",
-                                                          doc.get("ordered", False)))
-                return Episode(poses, driver, driver.actions())
+                return dict(scene, ordered=scene.get("ordered", doc.get("ordered", False)))
         return None
+
+    def _episode(self, obs):
+        task, instruction = obs["task_id"], obs["instruction"]
+        template = self._template(task, instruction)
+        lm_spec = None
+        if self.lm is not None:
+            try:
+                lm_spec = self.lm.parse(instruction)
+            except (RuntimeError, ValueError) as exc:
+                print(f"Text parser failed ({type(exc).__name__}); using rules", flush=True)
+        rule_spec = parse_rules(instruction)
+        specs = tuple(dict.fromkeys(s for s in (lm_spec, rule_spec) if s is not None))
+        if not specs and template is None:
+            return None
+        poses = TrackedPoses(self.camera.for_scene({}, ()))
+
+        def bind(*, partial):
+            plan = None
+            for spec in specs:
+                plan = ground_spec(spec, poses, template)
+                if plan is not None:
+                    break
+            if plan is None and template is not None:
+                plan = ground_template(template, poses)
+            if plan is None and partial:
+                for spec in specs:
+                    plan = ground_spec(spec, poses, template, partial=True)
+                    if plan is not None:
+                        break
+                if plan is None and template is not None:
+                    plan = ground_template(template, poses, allow_missing=True)
+            if plan is None:
+                return None
+            aliases, configs, goals, ordered = plan
+            poses.bind_goals(aliases, configs)
+            return goals, ordered
+
+        arm = ArmController(self.model, HOME_Q, BASE_Z)
+        driver = TrackedControl(arm, poses, task, [], ground=bind)
+        return Episode(poses, driver, driver.actions())
 
     def act(self, obs):
         with self.lock:
