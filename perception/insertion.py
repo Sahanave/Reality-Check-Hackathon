@@ -140,7 +140,8 @@ def insert(driver, wp, goal):
                 best_high, best = high, candidate
             if high <= HEIGHT_TOL:
                 break
-        if high > HEIGHT_TOL and final_target is not best and not record["budget_limited"]:
+        if (high > HEIGHT_TOL and final_target is not best
+                and not (pocket and record["budget_limited"])):
             attempted = yield from retry(best)
             if attempted is not None:
                 final = attempted

@@ -104,6 +104,41 @@ class InsertionTest(unittest.TestCase):
         self.assertAlmostEqual(result.exception.value.pos[2], .016)
         self.assertEqual(driver.steps, 1)
 
+    def test_bore_returns_to_best_when_next_probe_costs_more(self):
+        class Arm:
+            q = np.zeros(6)
+
+            def moves(self, wp, speed):
+                self.q[:3] = wp.tcp.pos
+                yield wp, np.zeros(6)
+                if wp.phase == "insert_shift" and wp.tcp.pos[1] != 0.:
+                    yield wp, np.zeros(6)
+
+        goal = Placement("bolt", "bolt_m16x50", "bore_m16")
+        base = Pose(np.zeros(3), np.eye(3))
+        wp = Waypoint("place_or_insert", base, .22, 0, goal.name, goal.part,
+                      goal.seat)
+        arm = Arm()
+        proprio = dict(ee_pos=base.pos.copy(), ee_quat=[1., 0., 0., 0.])
+        poses = SimpleNamespace(held=SimpleNamespace(offset=base), proprio=proprio,
+                                seat=lambda *_: base)
+        driver = SimpleNamespace(poses=poses, arm=arm, events=[], steps=0,
+                                 attempts={"bolt": 1}, budget=39, goals=[goal])
+
+        def move(phase, dq, opening, **unused):
+            driver.steps += 1
+            proprio["ee_pos"] = arm.q[:3].copy()
+            proprio["ee_pos"][2] += .008 if arm.q[0] else .006
+
+        driver._move = move
+        actions = insert(driver, wp, goal)
+        with self.assertRaises(StopIteration) as result:
+            while True:
+                next(actions)
+        np.testing.assert_allclose(result.exception.value.pos, base.pos)
+        self.assertTrue(driver.events[0]["budget_limited"])
+        self.assertEqual(driver.steps, 7)
+
     def test_goal_body_to_pocket_offset_and_cache(self):
         class GoalCamera:
             aliases = {"nut": "nut_m30"}
