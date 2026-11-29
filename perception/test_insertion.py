@@ -36,17 +36,25 @@ class InsertionTest(unittest.TestCase):
             def moves(self, wp, speed):
                 self.q[:3] = wp.tcp.pos
                 yield wp, np.zeros(6)
+                if budget == 37 and wp.phase == "insert_lower":
+                    for _ in range(2):
+                        yield wp, np.zeros(6)
 
         goal = Placement("nut", "nut_m30", "hex_m30")
         wp = Waypoint("place_or_insert", Pose(np.zeros(3), np.eye(3)), .39, 0,
                       goal.name, goal.part, goal.seat)
-        for budget, high, expected in (
-                (1200, .001, ["insert_probe"]),
-                (34, .008, ["insert_probe"]),
-                (35, .008, ["insert_probe"]),
-                (1200, .008, ["insert_probe", "insert_raise", "insert_shift",
-                              "insert_lower", "insert_lower", "insert_lower",
-                              "insert_lower"])):
+        for budget, high, shift_lag, expected in (
+                (1200, .001, 0., ["insert_probe"]),
+                (34, .008, 0., ["insert_probe"]),
+                (35, .008, 0., ["insert_probe"]),
+                (37, .008, .003, ["insert_probe", "insert_raise", "insert_shift",
+                                  "insert_return", "insert_return"]),
+                (1200, .008, 0., ["insert_probe", "insert_raise", "insert_shift",
+                                  "insert_lower", "insert_lower", "insert_lower",
+                                  "insert_lower"]),
+                (1200, .008, .003, ["insert_probe", "insert_raise", "insert_shift",
+                                    "insert_lower", "insert_lower", "insert_lower",
+                                    "insert_lower"])):
             arm = Arm()
             p = dict(ee_pos=np.zeros(3), ee_quat=[1., 0., 0., 0.])
             poses = SimpleNamespace(
@@ -62,15 +70,22 @@ class InsertionTest(unittest.TestCase):
             driver._move = move
             phases = []
             for phase in insert(driver, wp, goal):
+                if phase == "insert_lower":
+                    self.assertLessEqual(p["ee_pos"][2] - arm.q[2], .004 + 1e-12)
                 phases.append(phase)
                 p["ee_pos"] = arm.q[:3].copy()
                 if phase == "insert_probe":
                     p["ee_pos"][2] += high
+                if phase == "insert_shift":
+                    p["ee_pos"][2] += shift_lag
                 if phase == "insert_raise":
                     self.assertAlmostEqual(arm.q[2], high + .005)
             self.assertEqual(phases, expected)
             self.assertEqual(driver.events[0]["steps"], len(expected))
             self.assertGreaterEqual(budget - driver.steps, 32)
+            if budget == 37:
+                np.testing.assert_allclose(arm.q[:3], [-.01, 0., 0.])
+                self.assertEqual(len(driver.events[0]["probes"]), 1)
 
     def test_pocket_probe_holds_at_first_stall(self):
         class Arm:

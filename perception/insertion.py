@@ -45,30 +45,46 @@ def insert(driver, wp, goal):
                   steps=0, search_steps=0, probes=[], budget_limited=False)
     driver.events.append(record)
 
-    def execute(waypoints):
-        # Cost the complete lift, shift and descent on the private IK arm
-        # before moving. Never run out of search budget halfway above a seat.
+    def plan(waypoints, *, from_q=None, skip_unreachable=False):
         arm = driver.arm
         start = arm.q.copy()
         commands = []
+        if from_q is not None:
+            arm.q = from_q.copy()
         try:
             for phase, pose, settle in waypoints:
                 target = replace(wp, phase=phase, tcp=pose, settle_steps=settle)
                 for _, dq in arm.moves(target, .65):
                     commands.append((phase, dq, arm.q.copy()))
         except UnsafeMotion:
-            return False
+            return None
+        except ValueError:
+            if skip_unreachable:
+                return None
+            raise
         finally:
             arm.q = start
-        if driver.steps + len(commands) > deadline:
+        return commands
+
+    def fits(count):
+        if driver.steps + count > deadline:
             record["budget_limited"] = True
             return False
+        return True
+
+    def play(commands):
         for phase, dq, target_q in commands:
-            arm.q = target_q
+            driver.arm.q = target_q
             record["steps"] += 1
             if phase != "insert_probe":
                 record["search_steps"] += 1
             yield driver._move(phase, dq, wp.gripper, name=goal.name)
+
+    def execute(waypoints, *, skip_unreachable=False):
+        commands = plan(waypoints, skip_unreachable=skip_unreachable)
+        if commands is None or not fits(len(commands)):
+            return False
+        yield from play(commands)
         return True
 
     def measure(tcp, xy, yaw):
@@ -81,28 +97,26 @@ def insert(driver, wp, goal):
                                      high_mm=float(1000 * excess)))
         return excess
 
-    def lower(tcp, phase, settle, *, approach=(), start_z=None):
+    def lower(tcp, phase, settle, *, retrying=False):
         command = tcp
         previous = None
         while True:
             if pocket:
-                z = float(source.proprio["ee_pos"][2]) if start_z is None else start_z
+                z = float(source.proprio["ee_pos"][2])
                 if z - tcp.pos[2] > POCKET_PROBE_STEP:
                     pos = tcp.pos.copy()
                     pos[2] = z - POCKET_PROBE_STEP
                     command = Pose(pos, tcp.rot)
                 else:
                     command = tcp
-            if not (yield from execute((*approach, (phase, command, settle)))):
+            if not (yield from execute([(phase, command, settle)], skip_unreachable=retrying)):
                 return previous
-            approach = ()
-            start_z = None
             z = float(source.proprio["ee_pos"][2])
             if command is tcp or z - command.pos[2] > HEIGHT_TOL:
                 return command
             previous = command
 
-    def retry(tcp):
+    def retry(tcp, current):
         # Rise from the actual stopped height. Rotate about the part centre
         # only after the jaws clear that height.
         p = source.proprio
@@ -110,13 +124,23 @@ def insert(driver, wp, goal):
         up = Pose(raised, palm_rotation(p["ee_quat"]))
         travel = tcp.pos.copy()
         travel[2] = max(raised[2], tcp.pos[2] + LIFT)
+        approach = [("insert_raise", up, 2), ("insert_shift", Pose(travel, tcp.rot), 2)]
         if not pocket:
-            return tcp if (yield from execute([("insert_raise", up, 2),
-                                               ("insert_shift", Pose(travel, tcp.rot), 2),
-                                               ("insert_lower", tcp, 5)])) else None
-        return (yield from lower(tcp, "insert_lower", 5, start_z=travel[2],
-                                 approach=(("insert_raise", up, 2),
-                                           ("insert_shift", Pose(travel, tcp.rot), 2))))
+            return tcp if (yield from execute([*approach, ("insert_lower", tcp, 5)])) else None
+        outbound = plan(approach, skip_unreachable=True)
+        if not outbound:
+            return None
+        # The first drop needs post-shift feedback. Reserve a safe return in
+        # case the measured drop cannot be planned or afforded.
+        back = plan([("insert_return", up, 2), ("insert_return", current, 5)],
+                    from_q=outbound[-1][2], skip_unreachable=True)
+        if back is None or not fits(len(outbound) + len(back)):
+            return None
+        yield from play(outbound)
+        lowered = yield from lower(tcp, "insert_lower", 5, retrying=True)
+        if lowered is None:
+            yield from play(back)
+        return lowered
 
     # The original skills open 13 mm (nut) or 24 mm (bolt) above the
     # seated part. First lower to the palm height derived from the grip.
@@ -129,7 +153,7 @@ def insert(driver, wp, goal):
         for xy, yaw in spiral(pocket=pocket):
             rot = yaw_matrix(yaw) @ orientation
             candidate = Pose(centre + xy - rot @ offset, rot)
-            attempted = yield from retry(candidate)
+            attempted = yield from retry(candidate, final)
             if attempted is None:
                 if record["budget_limited"]:
                     break
@@ -142,7 +166,7 @@ def insert(driver, wp, goal):
                 break
         if (high > HEIGHT_TOL and final_target is not best
                 and not (pocket and record["budget_limited"])):
-            attempted = yield from retry(best)
+            attempted = yield from retry(best, final)
             if attempted is not None:
                 final = attempted
     record["finished"] = True
