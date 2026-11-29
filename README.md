@@ -22,11 +22,11 @@ contestant image. [Pinned model snapshot](https://huggingface.co/Sahana16/rc-ana
 
 ## How the policy selects a skill
 
-The optional text model translates the instruction into a small JSON vocabulary
-of part kinds, size or position selectors, seat types and execution order. A
-rule parser and the existing `synth/tasks/` phrase lookup provide fallbacks.
-When the rules independently understand an instruction, their result also
-guards against a valid-looking model response that names the wrong goal.
+The rule parser translates instructions into a small JSON vocabulary of part
+kinds, size or position selectors, seat types and execution order. The optional
+text model is called only if the rules miss or more than one detected assignment
+fits. It can narrow ambiguous goals but cannot override constraints the rules
+already identified. The existing `synth/tasks/` phrase lookup is the final fallback.
 The policy resolves the goals against parts found during a clear-arm scan and
 uses the matching parts' sizes to choose fixture seats. The text model neither
 sees camera images nor emits robot actions. Without a supported instruction or

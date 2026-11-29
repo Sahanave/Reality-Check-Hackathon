@@ -1,11 +1,12 @@
 """Schema-v3 HTTP entry point for the camera-guided public skills."""
 
-from collections import Counter, OrderedDict
+from collections import OrderedDict
 from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
 from threading import Lock
+from time import perf_counter
 
 from rc_sdk.policy import Policy
 from synth.control import ArmController
@@ -27,6 +28,27 @@ class Episode:
     last_phase: str = ""
 
 
+def _refines(candidate, rules):
+    if candidate.ordered != rules.ordered or len(candidate.goals) != len(rules.goals):
+        return False
+
+    def matches(proposed, required):
+        return (proposed.kind == required.kind and proposed.seat == required.seat
+                and (required.size is None or proposed.size == required.size)
+                and (required.pick == "any" or
+                     (proposed.pick == required.pick and proposed.size == required.size)))
+
+    def match_all(proposed, required):
+        if not required:
+            return True
+        pool = range(1) if rules.ordered else range(len(proposed))
+        return any(matches(proposed[i], required[0]) and
+                   match_all(proposed[:i] + proposed[i + 1:], required[1:])
+                   for i in pool)
+
+    return match_all(candidate.goals, rules.goals)
+
+
 class TrackedPolicy(Policy):
     def load(self):
         root = Path(os.environ.get("RC_WEIGHTS_DIR", "/weights"))
@@ -43,8 +65,11 @@ class TrackedPolicy(Policy):
             self.tasks[doc["task_id"]] = doc
         self.lm = None
         if (root / "lm").is_dir():
+            started = perf_counter()
             try:
                 self.lm = QwenInstructionParser(root / "lm")
+                print(f"instruction-lm load device={self.lm.device} seconds={perf_counter() - started:.3f}",
+                      flush=True)
             except (ImportError, OSError, RuntimeError, ValueError) as exc:
                 print(f"Text parser unavailable ({type(exc).__name__}); using rules", flush=True)
         print(f"Loaded tracked policy from {weights}", flush=True)
@@ -64,36 +89,50 @@ class TrackedPolicy(Policy):
     def _episode(self, obs):
         task, instruction = obs["task_id"], obs["instruction"]
         template = self._template(task, instruction)
+        rule_spec = parse_rules(instruction)
         lm_spec = None
-        if self.lm is not None:
+        asked = False
+
+        def ask_lm(reason):
+            nonlocal lm_spec, asked
+            if asked or self.lm is None:
+                return
+            asked = True
+            started = perf_counter()
             try:
                 lm_spec = self.lm.parse(instruction)
             except (RuntimeError, ValueError) as exc:
                 print(f"Text parser failed ({type(exc).__name__}); using rules", flush=True)
-        rule_spec = parse_rules(instruction)
-        if lm_spec is not None and rule_spec is not None and lm_spec != rule_spec:
-            same_unordered_goals = (not lm_spec.ordered and not rule_spec.ordered
-                                    and Counter(lm_spec.goals) == Counter(rule_spec.goals))
-            if not same_unordered_goals:
+            accepted = lm_spec is not None and (rule_spec is None or _refines(lm_spec, rule_spec))
+            print(f"instruction-lm call reason={reason} seconds={perf_counter() - started:.3f} accepted={accepted}",
+                  flush=True)
+            if not accepted:
                 lm_spec = None
-        specs = tuple(dict.fromkeys(s for s in (lm_spec, rule_spec) if s is not None))
-        if not specs and template is None:
+
+        if rule_spec is None:
+            ask_lm("rule_miss")
+        if rule_spec is None and lm_spec is None and template is None:
             return None
         poses = TrackedPoses(self.camera.for_scene({}, ()))
 
         def bind(*, partial):
             plan = None
-            for spec in specs:
-                plan = ground_spec(spec, poses, template)
-                if plan is not None:
-                    break
+            if rule_spec is not None:
+                plan = ground_spec(rule_spec, poses, template)
+                if plan is not None and ground_spec(
+                        rule_spec, poses, template if task in self.tasks else None,
+                        require_unique=True) is None:
+                    ask_lm("ambiguous_grounding")
+                    if lm_spec is not None:
+                        plan = ground_spec(lm_spec, poses, require_unique=True) or plan
+            elif lm_spec is not None:
+                plan = ground_spec(lm_spec, poses, template)
             if plan is None and template is not None:
                 plan = ground_template(template, poses)
             if plan is None and partial:
-                for spec in specs:
+                spec = rule_spec or lm_spec
+                if spec is not None:
                     plan = ground_spec(spec, poses, template, partial=True)
-                    if plan is not None:
-                        break
                 if plan is None and template is not None:
                     plan = ground_template(template, poses, allow_missing=True)
             if plan is None:

@@ -48,7 +48,8 @@ def _placement_plan(rows, ordered):
     return names, configs, placements, ordered
 
 
-def ground_spec(spec, poses, template=None, *, partial=False):
+def ground_spec(spec, poses, template=None, *, partial=False,
+                require_unique=False):
     hints = []
     if template is not None:
         names = {part["id"]: part["part"] for part in template["parts"]}
@@ -56,16 +57,17 @@ def ground_spec(spec, poses, template=None, *, partial=False):
     preferred = {part for part, _ in hints}
     choices = [_choices(goal, poses, preferred) for goal in spec.goals]
 
-    def select(i, used_parts, used_seats):
+    def select(i, used_parts, used_seats, same_as=None):
         if i == len(choices):
-            return ()
+            return None if same_as is not None else ()
         best = None
         for part in choices[i]:
             seat = _destination(part, spec.goals[i].seat)
             if part in used_parts or seat in used_seats:
                 continue
+            match = same_as if same_as is not None and part == same_as[i] else None
             tail = select(i + 1, used_parts | {part},
-                          used_seats | ({seat} if seat != "tray" else set()))
+                          used_seats | ({seat} if seat != "tray" else set()), match)
             if tail is not None:
                 hint = next((g for p, g in hints if p == part and g["seat"] == seat), {})
                 rows = ((part, seat, hint), *tail)
@@ -80,6 +82,13 @@ def ground_spec(spec, poses, template=None, *, partial=False):
         return best if best is not None else (() if partial else None)
 
     rows = select(0, set(), set())
+    if rows and require_unique:
+        selected = tuple(row[0] for row in rows)
+        for i, (part, _, hint) in enumerate(rows):
+            if hint:
+                choices[i] = [part]
+        if select(0, set(), set(), selected) is not None:
+            return None
     return _placement_plan(rows, spec.ordered) if rows else None
 
 

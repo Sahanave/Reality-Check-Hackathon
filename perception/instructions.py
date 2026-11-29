@@ -163,17 +163,23 @@ def parse_rules(instruction):
 
 
 SYSTEM_PROMPT = (
-    'Translate a tabletop placement instruction to one JSON object only. '
-    'Use {"goals":[{"kind":"bolt","pick":"any","size":null,"seat":"tray"}],"ordered":false}. '
-    'The only kinds are bolt, nut, washer. Seat must be exactly "tray", "matching_bore" '
-    '(any bolt hole) or "matching_hex" (any nut pocket), never a numbered seat. '
-    'Pick is any, smallest (also shorter), largest (also longer), '
-    'nearest:tray, farthest:tray, nearest:fixture, farthest:fixture, or nearest/farthest:'
-    'bore_m16, bore_m24, bore_m30, hex_m24, hex_m30, hex_m36 for a numbered landmark. '
-    'Only set size if a size is explicitly stated for that goal; use lowercase such as "m24". '
-    '"Smaller", "larger", "matching" and "its own" never imply a particular M size. '
-    'Set ordered true only for explicit sequence. List actions in execution order, not mention order. '
-    'Do not invent a part or destination. If not representable, return {}.'
+    'Translate the instruction into one JSON object. Use exactly the keys goals and ordered. '
+    'Each goal has keys kind, pick, size and seat. Do not output prose or markdown.\n'
+    '1. Create one goal for each part being placed, not for pickup verbs or nearby landmarks. '
+    'The allowed kinds are bolt, nut and washer.\n'
+    '2. Read each destination separately: a hole or bore is ALWAYS "matching_bore"; '
+    'a pocket, hex pocket or hex recess is ALWAYS "matching_hex"; only a tray destination is '
+    '"tray". A hole, bore or pocket never maps to tray. A tray used as a location reference '
+    'does not make it the destination. Never number a seat.\n'
+    '3. Use pick "any" unless the instruction selects a size rank or location. '
+    'Smaller/shorter means "smallest"; larger/longer means "largest". '
+    'Comparing distance uses "nearest:<landmark>" or "farthest:<landmark>". '
+    'Landmarks: tray, fixture, bore_m16, bore_m24, bore_m30, hex_m24, hex_m30, hex_m36. '
+    'Size is null unless that goal explicitly states an M size. Copy only that size as "m24", '
+    'for example. Do not copy sizes across goals. "Matching" and "its own" do not specify a size.\n'
+    '4. "And" alone is unordered. "Then", "first", "next", "before", and "after" explicitly '
+    'order actions. List goals in execution order: A after B executes B first.\n'
+    'If the instruction cannot be represented, return {}.'
 )
 EXAMPLES = (
     ("Drop the bolt closest to the tray into its hole.",
@@ -186,6 +192,12 @@ EXAMPLES = (
      '{"goals":[{"kind":"bolt","pick":"smallest","size":null,"seat":"matching_bore"},{"kind":"nut","pick":"any","size":null,"seat":"matching_hex"}],"ordered":false}'),
     ("Seat the M36 nut in its matching hex pocket and insert the shorter bolt in its bore.",
      '{"goals":[{"kind":"nut","pick":"any","size":"m36","seat":"matching_hex"},{"kind":"bolt","pick":"smallest","size":null,"seat":"matching_bore"}],"ordered":false}'),
+    ("Seat the nut in its hex recess before putting the bolt farthest from the fixture in its hole.",
+     '{"goals":[{"kind":"nut","pick":"any","size":null,"seat":"matching_hex"},{"kind":"bolt","pick":"farthest:fixture","size":null,"seat":"matching_bore"}],"ordered":true}'),
+    ("Put the bolt nearer the tray into its hole; put the nut in the tray.",
+     '{"goals":[{"kind":"bolt","pick":"nearest:tray","size":null,"seat":"matching_bore"},{"kind":"nut","pick":"any","size":null,"seat":"tray"}],"ordered":false}'),
+    ("The tray is where the M24 nut belongs.",
+     '{"goals":[{"kind":"nut","pick":"any","size":"m24","seat":"tray"}],"ordered":false}'),
 )
 
 

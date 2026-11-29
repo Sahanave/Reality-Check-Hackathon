@@ -137,7 +137,7 @@ class InstructionTest(unittest.TestCase):
         target = ground_template(exact, poses)[2][0]
         self.assertEqual((target.name, target.part, target.seat), ("nut", "nut_m36", "hex_m36"))
 
-    def test_unknown_id_uses_lm_when_rules_cannot_parse_and_rejects_conflicts(self):
+    def test_rules_first_and_lm_only_on_rule_miss_or_ambiguity(self):
         policy = TrackedPolicy()
         policy.model = arm_model()
         policy.camera = object.__new__(CameraPoses)
@@ -151,13 +151,34 @@ class InstructionTest(unittest.TestCase):
         episode.poses.parts = Scene(parts).parts
         goals, _ = episode.driver.ground(partial=False)
         self.assertEqual(goals[0].part, "washer_m33")
-        policy.lm.parse.return_value = parse_rules("Put the bolt and the nut in the tray.")
-        episode = policy._episode(dict(task_id="3", instruction=
-            "Insert the smaller bolt in its own hole and put the nut in its pocket."))
+        policy.lm.parse.reset_mock()
+        instruction = "Insert the smaller bolt in its own hole and put the nut in its pocket."
+        episode = policy._episode(dict(task_id="3", instruction=instruction))
         episode.poses.parts = Scene(["bolt_m16x50", "bolt_m24x70", "nut_m36"]).parts
         goals, _ = episode.driver.ground(partial=False)
+        policy.lm.parse.assert_not_called()
         self.assertEqual([(goal.part, goal.seat) for goal in goals],
                          [("bolt_m16x50", "bore_m16"), ("nut_m36", "hex_m36")])
+        policy.lm.parse.return_value = parse_rules("Put the bolt and the nut in the tray.")
+        episode = policy._episode(dict(task_id="3", instruction=instruction))
+        episode.poses.parts = Scene(["bolt_m16x50", "bolt_m24x70", "nut_m30", "nut_m36"]).parts
+        episode.poses.observation = {}
+        policy.lm.parse.assert_not_called()
+        goals, _ = episode.driver.ground(partial=False)
+        policy.lm.parse.assert_called_once_with(instruction)
+        self.assertEqual([(goal.part, goal.seat) for goal in goals],
+                         [("bolt_m16x50", "bore_m16"), ("nut_m30", "hex_m30")])
+        episode.driver.ground(partial=False)
+        policy.lm.parse.assert_called_once_with(instruction)
+
+        policy.lm.parse.reset_mock()
+        policy.lm.parse.return_value = parse_rules("Put the M36 nut into the tray.")
+        instruction = "Put the nut into the tray."
+        episode = policy._episode(dict(task_id="3", instruction=instruction))
+        episode.poses.parts = Scene(["nut_m24", "nut_m36"]).parts
+        goals, _ = episode.driver.ground(partial=False)
+        policy.lm.parse.assert_called_once_with(instruction)
+        self.assertEqual(goals[0].part, "nut_m36")
 
     def test_dispatch_waits_for_scan_before_grounding(self):
         policy = TrackedPolicy()
