@@ -121,6 +121,7 @@ def main(run_id: str, specs: int = 10, seeds: int = 2, rounds: int = 1, budget: 
         with ThreadPoolExecutor(max_workers=8) as pool:
             return list(pool.map(lambda job: worker.remote(run_id, job), jobs))
 
-    result = run(root, initial, language, collect, lambda rows, gap: publisher.remote(run_id, rows, gap))
+    result = run(root, initial, language, collect, lambda rows, gap: publisher.remote(run_id, rows, gap),
+                 run_id=run_id)
     print(json.dumps(result["report"], indent=2))
     print(f"Trace: {root / 'trace.jsonl'}; dataset/report: {VOLUME}:{run_id}")

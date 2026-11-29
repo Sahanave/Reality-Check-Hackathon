@@ -21,6 +21,7 @@ CRITIC = obj({"stop": {"type": "boolean"}, "feedback": {"type": "string"}})
 
 
 class State(TypedDict, total=False):
+    run_id: str
     gap: dict
     n_specs: int
     seeds: int
@@ -202,7 +203,7 @@ def build(checkpoint, root, language, run_jobs, publish):
     return graph.compile(checkpointer=checkpoint)
 
 
-def run(root, initial, language, collect, publish):
+def run(root, initial, language, collect, publish, *, run_id):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     if os.environ.get("LANGSMITH_API_KEY"):
@@ -211,7 +212,9 @@ def run(root, initial, language, collect, publish):
         graph = build(checkpointer, root, language, collect, publish)
         config = {"configurable": {"thread_id": "datagen"}, "recursion_limit": 5 * initial["max_rounds"] + 5}
         snapshot = graph.get_state(config)
-        result = (graph.invoke(initial, config) if not snapshot.values else
+        if snapshot.values and snapshot.values.get("run_id") != run_id:
+            raise ValueError("output directory belongs to another or unidentified run; choose a new directory")
+        result = (graph.invoke({**initial, "run_id": run_id}, config) if not snapshot.values else
                   graph.invoke(None, config) if snapshot.next else snapshot.values)
     dump(root / "result.json", result)
     return result

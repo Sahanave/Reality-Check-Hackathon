@@ -79,12 +79,22 @@ class GraphTests(unittest.TestCase):
                   "max_episodes": 1, "criteria": {"drop": 10}}
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaisesRegex(RuntimeError, "temporary worker failure"):
-                run(Path(tmp), config, lang, collect, export)
-            self.assertEqual(run(Path(tmp), config, lang, collect, export)["report"], {"kept": 1})
-            self.assertEqual(run(Path(tmp), config, lang, collect, export)["report"], {"kept": 1})
+                run(Path(tmp), config, lang, collect, export, run_id="first")
+            self.assertEqual(run(Path(tmp), config, lang, collect, export, run_id="first")["report"], {"kept": 1})
+            self.assertEqual(run(Path(tmp), config, lang, collect, export, run_id="first")["report"], {"kept": 1})
+            with self.assertRaisesRegex(ValueError, "output directory belongs to another"):
+                run(Path(tmp), config, lang, collect, export, run_id="second")
             records = [json.loads(line) for line in (Path(tmp) / "trace.jsonl").read_text().splitlines()]
         self.assertEqual(seen, ["plan", "collect", "collect", "critique", "export"])
         self.assertEqual([r["node"] for r in records], ["plan", "verify", "rollout", "rollout", "critique", "finish"])
+
+
+class FailureEvidenceTests(unittest.TestCase):
+    def test_only_executed_biased_closures_count(self):
+        rows = [(None, [1.], None, "injected_grasp"),
+                (None, [0.2], None, "grasp")]
+        self.assertFalse(biased_grasp_executed(rows))
+        self.assertTrue(biased_grasp_executed([*rows, (None, [0.2], None, "injected_grasp")]))
 
 
 class TrainingIndexTests(unittest.TestCase):
