@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from synth.placements import GraspFailure, Waypoint, placement
+from synth.safety import UnsafeMotion
 from synth.skills import m30_tray_lying
 
 from .camera_poses import Pose
@@ -65,6 +66,7 @@ class TrackedControl:
                 if (np.max(np.abs(p["joint_vel"])) < .09 and
                         np.max(abs(error)) >= .018):
                     correction = np.clip(error * .25, -.012, .012)
+                    correction = self.arm.correction(correction, np.asarray(p["joint_pos"]))
                 yield self._move("park", correction)
             yield self._move("scan", self.zero, capture=True)
             if self.poses.is_clear(park):
@@ -139,6 +141,14 @@ class TrackedControl:
             return -1.
 
     def actions(self):
+        try:
+            yield from self._actions()
+        except UnsafeMotion as exc:
+            self.events.append(dict(event="unsafe_park", detail=str(exc)))
+            while True:
+                yield self._move("await_deadline", self.zero)
+
+    def _actions(self):
         if self.camera:
             yield from self._scan()
         queue = list(self.goals)
