@@ -43,6 +43,7 @@ class InsertionTest(unittest.TestCase):
         for budget, high, expected in (
                 (1200, .001, ["insert_probe"]),
                 (34, .008, ["insert_probe"]),
+                (35, .008, ["insert_probe"]),
                 (1200, .008, ["insert_probe", "insert_raise", "insert_shift",
                               "insert_lower", "insert_lower", "insert_lower",
                               "insert_lower"])):

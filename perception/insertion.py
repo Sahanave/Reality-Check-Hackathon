@@ -81,20 +81,22 @@ def insert(driver, wp, goal):
                                      high_mm=float(1000 * excess)))
         return excess
 
-    def lower(tcp, phase, settle):
+    def lower(tcp, phase, settle, *, approach=(), start_z=None):
         command = tcp
         previous = None
         while True:
             if pocket:
-                z = float(source.proprio["ee_pos"][2])
+                z = float(source.proprio["ee_pos"][2]) if start_z is None else start_z
                 if z - tcp.pos[2] > POCKET_PROBE_STEP:
                     pos = tcp.pos.copy()
                     pos[2] = z - POCKET_PROBE_STEP
                     command = Pose(pos, tcp.rot)
                 else:
                     command = tcp
-            if not (yield from execute([(phase, command, settle)])):
+            if not (yield from execute((*approach, (phase, command, settle)))):
                 return previous
+            approach = ()
+            start_z = None
             z = float(source.proprio["ee_pos"][2])
             if command is tcp or z - command.pos[2] > HEIGHT_TOL:
                 return command
@@ -112,10 +114,9 @@ def insert(driver, wp, goal):
             return tcp if (yield from execute([("insert_raise", up, 2),
                                                ("insert_shift", Pose(travel, tcp.rot), 2),
                                                ("insert_lower", tcp, 5)])) else None
-        if not (yield from execute([("insert_raise", up, 2),
-                                    ("insert_shift", Pose(travel, tcp.rot), 2)])):
-            return None
-        return (yield from lower(tcp, "insert_lower", 5)) or Pose(travel, tcp.rot)
+        return (yield from lower(tcp, "insert_lower", 5, start_z=travel[2],
+                                 approach=(("insert_raise", up, 2),
+                                           ("insert_shift", Pose(travel, tcp.rot), 2))))
 
     # The original skills open 13 mm (nut) or 24 mm (bolt) above the
     # seated part. First lower to the palm height derived from the grip.
