@@ -201,6 +201,62 @@ EXAMPLES = (
 )
 
 
+SLOT_PROMPT = (
+    "Classify tabletop placement instructions. Use only one header: ordered or unordered. "
+    "Then write one placement per line as kind | size | selector | seat, with exactly one label "
+    "from each list. Do not write punctuation, JSON, reasoning or bullets in the answer.\n"
+    "kind: bolt, nut, washer\n"
+    "size: none, m16, m24, m30, m33, m36. Use none unless an M size is explicit for that part.\n"
+    "selector: " + ", ".join(sorted(PICKS)) + ". "
+    "Use any unless the instruction selects by size rank or distance; shorter means smallest, "
+    "longer means largest. A distance landmark is not necessarily the destination.\n"
+    "seat: tray, matching_bore, matching_hex. Hole/bore always means matching_bore; "
+    "pocket, hex pocket and hex recess always mean matching_hex. Never turn these into tray.\n"
+    "And alone is unordered. Then, first, next, before and after are ordered. "
+    "List goals in execution order (A after B means B first). If no equivalent exists, output none."
+)
+
+
+def decode_slots(raw):
+    lines = raw.strip().splitlines()
+    if not 2 <= len(lines) <= len(PARTS) + 1 or lines[0] not in ("ordered", "unordered"):
+        return None
+    goals = []
+    for line in lines[1:]:
+        labels = [value.strip() for value in line.split("|")]
+        if len(labels) != 4:
+            return None
+        kind, size, pick, seat = labels
+        if (kind not in KINDS or (size != "none" and size not in SIZES[kind])
+                or pick not in PICKS or seat not in DESTINATIONS[kind]):
+            return None
+        goals.append(Goal(kind, pick, None if size == "none" else size, seat))
+    return GoalSpec(tuple(goals), lines[0] == "ordered")
+
+
+def json_messages(instruction):
+    return _messages(SYSTEM_PROMPT, EXAMPLES, instruction)
+
+
+def slot_messages(instruction):
+    examples = []
+    for phrase, raw in EXAMPLES:
+        spec = decode_spec(raw)
+        lines = ["ordered" if spec.ordered else "unordered"]
+        lines.extend(f"{g.kind} | {g.size or 'none'} | {g.pick} | {g.seat}" for g in spec.goals)
+        examples.append((phrase, "\n".join(lines)))
+    return _messages(SLOT_PROMPT, examples, instruction)
+
+
+def _messages(prompt, examples, instruction):
+    messages = [{"role": "system", "content": prompt}]
+    for example, answer in examples:
+        messages.extend(({"role": "user", "content": example},
+                         {"role": "assistant", "content": answer}))
+    messages.append({"role": "user", "content": instruction})
+    return messages
+
+
 class QwenInstructionParser:
     def __init__(self, weights):
         import torch
@@ -212,17 +268,30 @@ class QwenInstructionParser:
         self.model = AutoModelForCausalLM.from_pretrained(
             weights, local_files_only=True, dtype="auto").to(self.device).eval()
 
-    def parse(self, instruction):
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-        for example, answer in EXAMPLES:
-            messages.extend(({"role": "user", "content": example},
-                             {"role": "assistant", "content": answer}))
-        messages.append({"role": "user", "content": instruction})
+    def generate(self, messages, max_new_tokens=160):
         text = self.tokenizer.apply_chat_template(messages, tokenize=False,
                                                  add_generation_prompt=True)
         inputs = self.tokenizer(text, return_tensors="pt", add_special_tokens=False).to(self.device)
         with self.torch.inference_mode():
-            ids = self.model.generate(**inputs, max_new_tokens=160, do_sample=False,
+            ids = self.model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
                                       temperature=None, top_p=None, top_k=None)
-        return decode_spec(self.tokenizer.decode(ids[0, inputs.input_ids.shape[1]:],
-                                                 skip_special_tokens=True))
+        return self.tokenizer.decode(ids[0, inputs.input_ids.shape[1]:], skip_special_tokens=True)
+
+    def parse(self, instruction):
+        return decode_spec(self.generate(json_messages(instruction)))
+
+
+class ClassifiedInstructionParser:
+    def __init__(self, generate, catalog=None):
+        self.generate = generate
+        self.catalog = catalog
+
+    def classify(self, instruction):
+        if self.catalog is not None:
+            candidates = self.catalog.candidates(instruction)
+            raw = self.generate(self.catalog.messages(instruction, candidates))
+            return self.catalog.decode(raw, candidates)[1]
+        return decode_slots(self.generate(slot_messages(instruction)))
+
+    def parse(self, instruction):
+        return self.classify(instruction) or decode_spec(self.generate(json_messages(instruction)))

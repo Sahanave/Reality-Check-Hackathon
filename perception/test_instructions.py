@@ -8,7 +8,8 @@ import numpy as np
 
 from .camera_poses import CameraPoses
 from .grounding import ground_spec, ground_template
-from .instructions import Goal, GoalSpec, decode_spec, parse_rules
+from .instruction_catalog import InstructionCatalog, canonical_sentence
+from .instructions import ClassifiedInstructionParser, Goal, GoalSpec, decode_slots, decode_spec, parse_rules
 from .kinematics import arm_model
 from .policy import TrackedPolicy
 from .tracked_control import TrackedControl
@@ -33,6 +34,35 @@ class Scene:
 
 
 class InstructionTest(unittest.TestCase):
+    def test_classified_goal_labels_and_fallback(self):
+        labels = "ordered\nnut | none | largest | matching_hex\nbolt | m16 | nearest:tray | matching_bore"
+        spec = decode_slots(labels)
+        self.assertEqual(spec, GoalSpec((Goal("nut", "largest", None, "matching_hex"),
+                                         Goal("bolt", "nearest:tray", "m16", "matching_bore")), True))
+        self.assertEqual(canonical_sentence(spec),
+                         "Put the largest nut in its matching hex pocket then put the M16 bolt nearest to the tray in its matching bore.")
+        for bad in (labels.replace("largest", "longest"), labels.replace("m16", "m33"),
+                    labels.replace("matching_hex", "matching_bore"), labels + "\nextra",
+                    labels.replace("ordered", "ORDERED")):
+            self.assertIsNone(decode_slots(bad))
+
+        catalog = InstructionCatalog(TASKS.values())
+        phrase = "After seating the largest nut in its matching hex pocket, fit the M16 bolt nearest the tray into its hole."
+        candidates = catalog.candidates(phrase)
+        self.assertEqual(len(set(s for _, s in candidates)), len(candidates))
+        number = next(i for i, (_, candidate) in enumerate(candidates, 1) if candidate == spec)
+        model = Mock(return_value=str(number))
+        self.assertEqual(ClassifiedInstructionParser(model, catalog).parse(phrase), spec)
+        model.assert_called_once()
+        self.assertEqual(catalog.decode("0", candidates), ("none", None))
+        self.assertEqual(catalog.decode("1.", candidates), ("invalid", None))
+        self.assertEqual(catalog.decode("999", candidates), ("invalid", None))
+        fallback = '{"goals":[{"kind":"nut","pick":"any","size":null,"seat":"tray"}],"ordered":false}'
+        for bad_answer in ("0", "bad output"):
+            model = Mock(side_effect=(bad_answer, fallback))
+            self.assertEqual(ClassifiedInstructionParser(model, catalog).parse(phrase), decode_spec(fallback))
+            self.assertEqual(model.call_count, 2)
+
     def test_every_checked_in_phrase_grounds_to_its_scene(self):
         for task, doc in TASKS.items():
             for scene in doc.get("variants", [doc]):
