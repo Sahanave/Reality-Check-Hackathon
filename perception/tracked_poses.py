@@ -98,6 +98,13 @@ class TrackedPoses(PlacementPoses):
         self.events = []
         self.scans = self.camera_frames = self.held_queries = 0
 
+    def bind_goals(self, aliases, goals):
+        self.camera = self.camera.for_scene(aliases, goals)
+        self.aliases = self.camera.aliases
+        self.goals, self.tray = self.camera.goals, self.camera.tray
+        self.goal_centres = None
+        self._apply_goal_centres()
+
     def is_clear(self, park=None):
         p = self.proprio
         if p is None or self.held is not None or self.candidate is not None:

@@ -27,13 +27,15 @@ class Motion:
 class TrackedControl:
     """Yield one joint delta per observation until the environment ends."""
 
-    def __init__(self, arm, poses, skill, goals, *, ordered=False, budget=1200):
+    def __init__(self, arm, poses, skill, goals, *, ordered=False, budget=1200,
+                 ground=None):
         self.arm = arm
         self.poses = poses
         self.camera = isinstance(poses, TrackedPoses)
         self.skill = skill
         self.goals = goals
         self.ordered = ordered
+        self.ground = ground
         self.home = arm.q.copy()
         self.relooks = Counter()
         self.attempts = Counter()
@@ -106,7 +108,9 @@ class TrackedControl:
             self.events.append(dict(event="retract_error", detail=str(exc)))
 
     def _place(self, goal):
-        plan = (m30_tray_lying(self.poses) if self.skill == "m30_tray_lying"
+        plan = (m30_tray_lying(self.poses) if (self.skill == "m30_tray_lying"
+                and goal.name == "bolt" and goal.part == "bolt_m30x100"
+                and goal.seat == "tray")
                 else placement(self.poses, goal, crowded=len(self.goals) > 1))
         previous = None
         inserted = original = None
@@ -151,6 +155,14 @@ class TrackedControl:
     def _actions(self):
         if self.camera:
             yield from self._scan()
+        if self.ground is not None:
+            for view in range(len(PARKS)):
+                result = self.ground(partial=view == len(PARKS) - 1)
+                if result is not None:
+                    self.goals, self.ordered = result
+                    break
+                if view + 1 < len(PARKS):
+                    yield from self._scan(view + 1)
         queue = list(self.goals)
         exhausted = set()
         while True:
