@@ -10,7 +10,7 @@ from .kinematics import GOAL_Q
 
 # Collision-free posture from the public clear-arm study. The fixed base stays
 # visible, but the moving links clear the parts in both views.
-PARK = np.array([-1., -1.55, -1.65, -1.365526, 1.570474, .615173307])
+PARK = np.array([-1.72, -1.45, -2.60, -1.365526, 1.570474, .615173307])
 PARKS = np.tile(PARK, (4, 1))
 PARKS[:, 0] += [0., -.12, .12, -.22]
 SCAN_FRAMES = 5

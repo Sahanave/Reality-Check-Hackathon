@@ -4,6 +4,8 @@ from dataclasses import replace
 
 import numpy as np
 
+from synth.safety import UnsafeMotion
+
 from .camera_poses import Pose, yaw_matrix
 from .geometry import palm_rotation
 
@@ -50,6 +52,8 @@ def insert(driver, wp, goal):
                 target = replace(wp, phase=phase, tcp=pose, settle_steps=settle)
                 for _, dq in arm.moves(target, .65):
                     commands.append((phase, dq, arm.q.copy()))
+        except UnsafeMotion:
+            return False
         finally:
             arm.q = start
         if driver.steps + len(commands) > deadline:
@@ -96,7 +100,9 @@ def insert(driver, wp, goal):
             rot = yaw_matrix(yaw) @ orientation
             candidate = Pose(centre + xy - rot @ offset, rot)
             if not (yield from retry(candidate)):
-                break
+                if record["budget_limited"]:
+                    break
+                continue
             final = candidate
             high = measure(final, xy, yaw)
             if high < best_high:
