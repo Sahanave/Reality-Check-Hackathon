@@ -9,6 +9,7 @@ import unittest
 import pyarrow.parquet as pq
 
 from export import CAMS, dump, write_dataset
+from failure_evidence import biased_grasp_executed
 from graph import family, jobs_for, run
 from specs import examples, fixture_examples, validate
 from training_index import chunk_indices, clean_spans

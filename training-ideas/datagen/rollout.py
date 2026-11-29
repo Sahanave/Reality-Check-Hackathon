@@ -21,6 +21,7 @@ from synth.placements import GraspFailure, Placement, Waypoint, placement
 from synth.poses import Pose
 from synth.safety import ArmSafety, FLANGE_SPEED_LIMIT
 
+from failure_evidence import biased_grasp_executed
 from specs import check_instructions, make_task
 
 
@@ -305,7 +306,7 @@ def episode(spec, seed, failure, root):
             try:
                 complete = attempt(goal, active_failure)
             except (GraspFailure, ValueError) as error:
-                if not injected or active_failure not in ("perception_noise", "grasp_offset"):
+                if active_failure not in ("perception_noise", "grasp_offset") or not biased_grasp_executed(rec.rows):
                     raise
                 event("failure_observed", failure=active_failure, detail=str(error))
                 complete = False
