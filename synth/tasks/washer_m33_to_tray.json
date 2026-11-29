@@ -1,0 +1,23 @@
+{
+  "task_id": "washer_m33_to_tray",
+  "instructions": [
+    "Place the washer in the tray.",
+    "Put the washer in the tray.",
+    "Set the washer in the tray.",
+    "Pick up and place the washer in the tray.",
+    "Move the washer in the tray.",
+    "Transfer the washer in the tray."
+  ],
+  "parts": [
+    {
+      "id": "washer",
+      "part": "washer_m33"
+    }
+  ],
+  "goals": [
+    {
+      "part": "washer",
+      "seat": "tray"
+    }
+  ]
+}

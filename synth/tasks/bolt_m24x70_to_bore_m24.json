@@ -1,0 +1,23 @@
+{
+  "task_id": "bolt_m24x70_to_bore_m24",
+  "instructions": [
+    "Place the bolt in its matching hole.",
+    "Put the bolt in its matching hole.",
+    "Set the bolt in its matching hole.",
+    "Pick up and place the bolt in its matching hole.",
+    "Move the bolt in its matching hole.",
+    "Transfer the bolt in its matching hole."
+  ],
+  "parts": [
+    {
+      "id": "bolt",
+      "part": "bolt_m24x70"
+    }
+  ],
+  "goals": [
+    {
+      "part": "bolt",
+      "seat": "bore_m24"
+    }
+  ]
+}

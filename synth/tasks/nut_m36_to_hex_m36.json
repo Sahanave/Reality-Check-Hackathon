@@ -1,0 +1,23 @@
+{
+  "task_id": "nut_m36_to_hex_m36",
+  "instructions": [
+    "Place the nut in its matching hex pocket.",
+    "Put the nut in its matching hex pocket.",
+    "Set the nut in its matching hex pocket.",
+    "Pick up and place the nut in its matching hex pocket.",
+    "Move the nut in its matching hex pocket.",
+    "Transfer the nut in its matching hex pocket."
+  ],
+  "parts": [
+    {
+      "id": "nut",
+      "part": "nut_m36"
+    }
+  ],
+  "goals": [
+    {
+      "part": "nut",
+      "seat": "hex_m36"
+    }
+  ]
+}

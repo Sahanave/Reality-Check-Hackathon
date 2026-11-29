@@ -1,0 +1,39 @@
+{
+  "task_id": "bolt_and_nut_to_fixture",
+  "instructions": [
+    "Insert the smaller bolt into the hole that matches its size, then seat the nut in the hex pocket that matches its size.",
+    "Put the smaller bolt in the hole that matches its size and the nut in the hex pocket that matches its size.",
+    "Seat the smaller bolt in its matching hole and the nut in its matching hex pocket.",
+    "Insert the smaller bolt into its hole and seat the nut in its hex pocket.",
+    "Place the nut in the hex pocket that matches its size and the smaller bolt in the hole that matches its size.",
+    "Put the smaller of the two bolts in its matching hole, then the nut in its matching hex pocket.",
+    "Insert the bolt nearer the tray into the hole that matches its size, then seat the nut in the hex pocket that matches its size.",
+    "Insert the shorter bolt into the hole that matches its size, then seat the nut in the hex pocket that matches its size.",
+    "Seat the nut in its hex pocket and the smaller bolt in its hole."
+  ],
+  "parts": [
+    {
+      "id": "small_bolt",
+      "part": "bolt_m16x50"
+    },
+    {
+      "id": "large_bolt",
+      "part": "bolt_m24x70"
+    },
+    {
+      "id": "nut",
+      "part": "nut_m30"
+    }
+  ],
+  "goals": [
+    {
+      "part": "small_bolt",
+      "seat": "bore_m16"
+    },
+    {
+      "part": "nut",
+      "seat": "hex_m30"
+    }
+  ],
+  "ordered": false
+}

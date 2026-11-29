@@ -1,0 +1,74 @@
+{
+  "task_id": "pair_m16_hex_m30",
+  "variants": [
+    {
+      "instructions": [
+        "Place the smaller bolt in its matching hole, then seat the nut in its matching hex pocket.",
+        "First place the smaller bolt in its matching hole, then seat the nut in its matching hex pocket.",
+        "Place the smaller bolt in its matching hole before you seat the nut in its matching hex pocket.",
+        "Please place the smaller bolt in its matching hole, then seat the nut in its matching hex pocket.",
+        "In order, place the smaller bolt in its matching hole and then seat the nut in its matching hex pocket.",
+        "Place the smaller bolt in its matching hole. Next, seat the nut in its matching hex pocket."
+      ],
+      "parts": [
+        {
+          "id": "bolt",
+          "part": "bolt_m16x50"
+        },
+        {
+          "id": "nut",
+          "part": "nut_m30"
+        },
+        {
+          "id": "decoy",
+          "part": "bolt_m24x70"
+        }
+      ],
+      "goals": [
+        {
+          "part": "bolt",
+          "seat": "bore_m16"
+        },
+        {
+          "part": "nut",
+          "seat": "hex_m30"
+        }
+      ]
+    },
+    {
+      "instructions": [
+        "Seat the nut in its matching hex pocket, then place the smaller bolt in its matching hole.",
+        "First seat the nut in its matching hex pocket, then place the smaller bolt in its matching hole.",
+        "Seat the nut in its matching hex pocket before you place the smaller bolt in its matching hole.",
+        "Please seat the nut in its matching hex pocket, then place the smaller bolt in its matching hole.",
+        "In order, seat the nut in its matching hex pocket and then place the smaller bolt in its matching hole.",
+        "Seat the nut in its matching hex pocket. Next, place the smaller bolt in its matching hole."
+      ],
+      "parts": [
+        {
+          "id": "bolt",
+          "part": "bolt_m16x50"
+        },
+        {
+          "id": "nut",
+          "part": "nut_m30"
+        },
+        {
+          "id": "decoy",
+          "part": "bolt_m24x70"
+        }
+      ],
+      "goals": [
+        {
+          "part": "nut",
+          "seat": "hex_m30"
+        },
+        {
+          "part": "bolt",
+          "seat": "bore_m16"
+        }
+      ]
+    }
+  ],
+  "ordered": true
+}

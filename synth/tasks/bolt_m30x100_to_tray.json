@@ -1,0 +1,23 @@
+{
+  "task_id": "bolt_m30x100_to_tray",
+  "instructions": [
+    "Place the bolt in the tray.",
+    "Put the bolt in the tray.",
+    "Set the bolt in the tray.",
+    "Pick up and place the bolt in the tray.",
+    "Move the bolt in the tray.",
+    "Transfer the bolt in the tray."
+  ],
+  "parts": [
+    {
+      "id": "bolt",
+      "part": "bolt_m30x100"
+    }
+  ],
+  "goals": [
+    {
+      "part": "bolt",
+      "seat": "tray"
+    }
+  ]
+}

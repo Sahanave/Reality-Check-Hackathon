@@ -1,0 +1,25 @@
+{
+  "task_id": "m30_tray_lying",
+  "instructions": [
+    "Pick up the bolt and place it in the tray.",
+    "Put the bolt in the tray.",
+    "Drop the bolt into the tray.",
+    "Move the bolt to the tray.",
+    "Place the bolt in the tray.",
+    "Pick up the bolt and put it in the tray.",
+    "Set the bolt down in the tray.",
+    "Carry the bolt over to the tray."
+  ],
+  "parts": [
+    {
+      "id": "bolt",
+      "part": "bolt_m30x100"
+    }
+  ],
+  "goals": [
+    {
+      "part": "bolt",
+      "seat": "tray"
+    }
+  ]
+}
