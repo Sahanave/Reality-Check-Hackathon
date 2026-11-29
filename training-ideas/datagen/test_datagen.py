@@ -5,12 +5,14 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import pyarrow.parquet as pq
 
 from export import CAMS, dump, write_dataset
 from failure_evidence import biased_grasp_executed
 from graph import family, jobs_for, run
+import modal_app
 from specs import examples, fixture_examples, validate
 from training_index import chunk_indices, clean_spans
 
@@ -88,6 +90,26 @@ class GraphTests(unittest.TestCase):
             records = [json.loads(line) for line in (Path(tmp) / "trace.jsonl").read_text().splitlines()]
         self.assertEqual(seen, ["plan", "collect", "collect", "critique", "export"])
         self.assertEqual([r["node"] for r in records], ["plan", "verify", "rollout", "rollout", "critique", "finish"])
+
+
+class DeadlineTests(unittest.TestCase):
+    def test_expired_round_recovers_cached_attempt_without_dispatching_gpu_work(self):
+        cached, missing = {"key": "complete"}, {"key": "missing"}
+        row = {**cached, "kept": True}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dump(root / "attempts" / cached["key"] / "meta.json", row)
+            self.assertEqual(modal_app.cached_job(root, cached), row)
+            self.assertIsNone(modal_app.cached_job(root, missing))
+            for parallel in (False, True):
+                with (patch.object(modal_app, "worker") as worker,
+                      patch.object(modal_app, "batch_worker") as batch,
+                      patch.object(modal_app, "load_cached") as cache):
+                    cache.remote.return_value = [row]
+                    self.assertEqual(modal_app.collect_jobs("run", [missing, cached], 1, parallel), [row])
+                    cache.remote.assert_called_once_with("run", [missing, cached])
+                    worker.remote.assert_not_called()
+                    batch.remote.assert_not_called()
 
 
 class FailureEvidenceTests(unittest.TestCase):

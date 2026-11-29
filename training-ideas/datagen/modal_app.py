@@ -40,14 +40,20 @@ def paths():
             sys.path.insert(0, directory)
 
 
+def cached_job(root, job):
+    meta = root / "attempts" / job["key"] / "meta.json"
+    return json.loads(meta.read_text()) if meta.is_file() else None
+
+
 def run_job(root, job):
+    cached = cached_job(root, job)
+    if cached is not None:
+        return cached
     from export import dump
     from rollout import episode
 
     path = Path("attempts") / job["key"]
     dst = root / path
-    if (dst / "meta.json").is_file():
-        return json.loads((dst / "meta.json").read_text())
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir(parents=True)
@@ -85,6 +91,40 @@ def batch_worker(run_id, jobs, deadline):
         results = list(pool.map(run_batch_job, ((root, deadline, job) for job in jobs)))
     volume.commit()
     return [row for row in results if row is not None]
+
+
+@app.function(image=image, cpu=1, timeout=150, volumes={"/out": volume})
+def load_cached(run_id, jobs):
+    volume.reload()
+    root = Path("/out") / run_id
+    return [row for job in jobs if (row := cached_job(root, job)) is not None]
+
+
+def collect_jobs(run_id, jobs, rollout_deadline, parallel_rollouts):
+    def before_deadline():
+        return not rollout_deadline or time.time() < rollout_deadline
+
+    def collect_batch(batch):
+        return batch_worker.remote(run_id, batch, rollout_deadline) if before_deadline() else []
+
+    def collect_one(job):
+        return worker.remote(run_id, job) if before_deadline() else None
+
+    rows = []
+    if before_deadline():
+        with ThreadPoolExecutor(max_workers=10 if rollout_deadline else 8) as pool:
+            if parallel_rollouts:
+                batches = [jobs[i:i+6] for i in range(0, len(jobs), 6)]
+                rows = [row for batch in pool.map(collect_batch, batches) for row in batch]
+            else:
+                rows = [row for row in pool.map(collect_one, jobs) if row is not None]
+    if not before_deadline():
+        by_key = {row["key"]: row for row in rows}
+        missing = [job for job in jobs if job["key"] not in by_key]
+        if missing:
+            by_key.update((row["key"], row) for row in load_cached.remote(run_id, missing))
+        rows = [by_key[job["key"]] for job in jobs if job["key"] in by_key]
+    return rows
 
 
 @app.function(image=image, cpu=1, timeout=150, secrets=secrets)
@@ -154,20 +194,7 @@ def main(run_id: str, specs: int = 10, seeds: int = 2, rounds: int = 1, budget: 
             return []
         if rollout_deadline:
             jobs.sort(key=lambda job: (job["seed"] // 2) % seeds)
-        if parallel_rollouts:
-            def collect_batch(batch):
-                return batch_worker.remote(run_id, batch, rollout_deadline) if time.time() < rollout_deadline else []
-
-            batches = [jobs[i:i+6] for i in range(0, len(jobs), 6)]
-            with ThreadPoolExecutor(max_workers=10) as pool:
-                return [row for batch in pool.map(collect_batch, batches) for row in batch]
-
-        def run_before_deadline(job):
-            if not rollout_deadline or time.time() < rollout_deadline:
-                return worker.remote(run_id, job)
-
-        with ThreadPoolExecutor(max_workers=10 if rollout_deadline else 8) as pool:
-            return [row for row in pool.map(run_before_deadline, jobs) if row is not None]
+        return collect_jobs(run_id, jobs, rollout_deadline, parallel_rollouts)
 
     result = run(root, initial, language, collect, lambda rows, gap: publisher.remote(run_id, rows, gap),
                  run_id=run_id)
