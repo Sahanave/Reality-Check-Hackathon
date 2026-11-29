@@ -59,7 +59,7 @@ def grasp_pose(p, body, seat=None, retry=False):
     kit = p.part
     if kit in BOLTS:
         axis = body.rot[:, 0]
-        length, _, _ = BOLTS[kit]
+        length, head, _ = BOLTS[kit]
         flat = abs(axis[2]) < 0.5
         if flat and p.seat.startswith("bore_"):
             vertical = UP - axis * axis[2]
@@ -71,7 +71,7 @@ def grasp_pose(p, body, seat=None, retry=False):
             rot = np.column_stack((np.cross(close, approach), close, approach))
             if seat is not None and rot[:, 0] @ (seat.pos - body.pos) < 0:
                 rot[:, :2] *= -1
-            grip = body.pos + 0.5 * length * axis
+            grip = body.pos + (0.5 * length - head) * axis
             depth = 0.127 if kit == "bolt_m16x50" else 0.123
             return Pose(grip - approach * depth, rot)
         heading = axis if np.linalg.norm(axis[:2]) > 0.2 else LEFT
@@ -255,6 +255,7 @@ def stage_bolt(g, poses, body, held, grasp, lift):
     table -= width / 2 * np.linalg.norm(body.rot[:2, 0])
     support = -h * axis[2] + width / 2 * np.linalg.norm(axis[:2])
     centre = body.pos.copy()
+    centre[0] = max(0.50, centre[0] - 0.07)
     centre[1] = min(centre[1], -0.31)
     centre[2] = table + support + 0.005
     pos = centre - offset
@@ -287,8 +288,8 @@ def placement(poses, goal, staged=False, crowded=False, retry=False):
             width = WIDTH[goal.part] * 2 / np.sqrt(3)
         grip = 0.13 + (width - 0.0045) / 0.157
     if goal.seat.startswith("bore_") and abs(body.rot[2, 0]) < 0.5:
-        preload = 0.002 if goal.part == "bolt_m16x50" else 0.004
-        grip = 0.13 + (BOLTS[goal.part][2] - preload) / 0.157
+        diameter = int(goal.part.split("_m")[1].split("x")[0]) / 1000
+        grip = 0.13 + (diameter - 0.0045) / 0.157
 
     def wp(phase, pose, opening, steps, regrasp=False):
         return Waypoint(phase, pose, grip if opening == 0 else opening, steps,

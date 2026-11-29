@@ -106,6 +106,21 @@ class TrackingTest(unittest.TestCase):
         t.update(frame(pos=(0, 0, .18), opening=.203))
         t.check_lift()
         self.assertAlmostEqual(t.part("bolt").pos[2], -.14 + .18)
+
+    def test_transport_detects_grip_opening_returning_to_free_value(self):
+        self.scan()
+        t = self.poses
+        t.command("bolt", "grasp", .203)
+        t.update(frame(opening=.215))
+        t.command("bolt", "lift", .203)
+        t.update(frame(pos=(0, 0, .18), opening=.215))
+        t.check_lift()
+        t.command("bolt", "transport", .203)
+        t.update(frame(pos=(.1, 0, .18), opening=.215))
+        t.check_grip()
+        t.update(frame(pos=(.2, 0, .18), opening=.1999))
+        with self.assertRaisesRegex(EmptyGrasp, "Grip lost in transport"):
+            t.check_grip()
         self.assertEqual(self.camera.calls, SCAN_FRAMES)
 
     def test_missing_target_three_relooks_then_stays_active(self):

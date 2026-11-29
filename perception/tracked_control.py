@@ -122,6 +122,9 @@ class TrackedControl:
                 yield self._move(active.phase, dq, active.gripper, name=wp.name)
             if self.camera and wp.phase == "lift" and previous != "lift":
                 self.poses.check_lift()
+            if (self.camera and wp.phase == "transport" and not wp.regrasp
+                    and goal.seat.startswith("bore_") and goal.part.startswith("bolt_")):
+                self.poses.check_grip()
             if (self.camera and wp.phase == "place_or_insert" and
                     not wp.regrasp and goal.seat.startswith(("bore_", "hex_"))
                     and goal.part.startswith(("bolt_", "nut_"))):

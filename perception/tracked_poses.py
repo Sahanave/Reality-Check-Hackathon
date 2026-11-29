@@ -155,16 +155,22 @@ class TrackedPoses(PlacementPoses):
         return Grip(kind, Pose(local, palm.rot.T @ part.rot),
                     float(palm.pos[2]), estimate)
 
+    def _loaded(self, opening):
+        # At rest a free jaw reads command - 0.0031, with a mechanical
+        # floor near 0.073. A loaded, partially closed jaw may differ by
+        # only 0.002 from a free one (public simulator, calibration in LOG).
+        return max(.082, self.commanded - .0018) < opening < .90
+
+    def check_grip(self):
+        if not self.held or not self._loaded(float(self.proprio["gripper"])):
+            raise EmptyGrasp(f"Grip lost in transport for {self.target}")
+
     def check_lift(self):
         opening = float(self.proprio["gripper"])
         height = float(self.proprio["ee_pos"][2])
         grasp = self.held or self.candidate
         rise = height - grasp.palm_z if grasp else 0.
-        # At rest a free jaw reads command - 0.0031, with a mechanical
-        # floor near 0.073. A loaded, partially closed jaw may differ by
-        # only 0.002 from a free one (public simulator, calibration in LOG).
-        loaded = max(.082, self.commanded - .0018) < opening < .90
-        ok = self.held is not None and rise >= .075 and loaded
+        ok = self.held is not None and rise >= .075 and self._loaded(opening)
         self.events.append(dict(event="lift", part=self.target, step=self.frame,
                                 opening=opening, commanded=self.commanded,
                                 rise_mm=1000 * rise, passed=bool(ok)))
