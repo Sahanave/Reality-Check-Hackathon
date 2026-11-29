@@ -1,0 +1,120 @@
+import copy
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+import pyarrow.parquet as pq
+
+from export import CAMS, dump, write_dataset
+from graph import family, jobs_for, run
+from specs import examples, validate
+
+
+class ValidationTests(unittest.TestCase):
+    def test_examples(self):
+        for spec in examples():
+            with self.subTest(spec=spec["id"]):
+                validate(spec)
+
+    def test_reject_wrong_seat_order_and_unlisted_kit(self):
+        spec = list(examples())[-1]
+        for category, update in (
+            ("seat", lambda s: s["goals"][0].update(seat="bore_m30")),
+            ("order", lambda s: s.update(ordered=True)),
+            ("kit", lambda s: s["parts"][0].update(kit="bolt_m64x200")),
+            ("jitter", lambda s: s.update(jitter_m=.1)),
+            ("instruction", lambda s: s["instructions"].__setitem__(0, "Put the blue bolt in the hole.")),
+        ):
+            with self.subTest(category=category):
+                bad = copy.deepcopy(spec)
+                update(bad)
+                with self.assertRaises(Exception):
+                    validate(bad)
+
+    def test_reject_ambiguous_decoy(self):
+        spec = list(examples())[4]
+        spec["instructions"][0] = "Put the bolt in the tray."
+        with self.assertRaisesRegex(ValueError, "does not uniquely ground"):
+            validate(spec)
+
+
+class GraphTests(unittest.TestCase):
+    def test_split_uses_goal_family_and_disjoint_seeds(self):
+        a, b, *_ = examples()
+        duplicate = dict(a, id="same_family")
+        jobs = jobs_for({"valid": [a, b, duplicate], "round": 1, "seeds": 2,
+                         "max_episodes": 40, "attempts": []})
+        heldout = {j["seed"] for j in jobs if j["split"] == "heldout"}
+        train = {j["seed"] for j in jobs if j["split"] == "train"}
+        self.assertTrue(heldout)
+        self.assertTrue(train)
+        self.assertFalse(train & heldout)
+        self.assertEqual(len({j["split"] for j in jobs if j["family"] == family(a)}), 1)
+
+    def test_resume_reuses_checkpoint_without_repeating_work(self):
+        seen = []
+        fail_once = [True]
+        spec = next(examples())
+
+        def lang(node, data):
+            seen.append(node)
+            return ({"specs": [spec]} if node == "plan" else {"stop": False, "feedback": ""}), {}
+
+        def collect(jobs):
+            seen.append("collect")
+            self.assertEqual(len(jobs), 1)
+            if fail_once and fail_once.pop():
+                raise RuntimeError("temporary worker failure")
+            return [dict(job, kept=True, reason="success") for job in jobs]
+
+        def export(attempts, gap):
+            seen.append("export")
+            return {"kept": len(attempts)}
+
+        config = {"gap": {"gaps": []}, "n_specs": 1, "seeds": 2, "max_rounds": 1,
+                  "max_episodes": 1, "criteria": {"drop": 10}}
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(RuntimeError, "temporary worker failure"):
+                run(Path(tmp), config, lang, collect, export)
+            self.assertEqual(run(Path(tmp), config, lang, collect, export)["report"], {"kept": 1})
+            self.assertEqual(run(Path(tmp), config, lang, collect, export)["report"], {"kept": 1})
+            records = [json.loads(line) for line in (Path(tmp) / "trace.jsonl").read_text().splitlines()]
+        self.assertEqual(seen, ["plan", "collect", "collect", "critique", "export"])
+        self.assertEqual([r["node"] for r in records], ["plan", "verify", "rollout", "rollout", "critique", "finish"])
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+class ExportTests(unittest.TestCase):
+    def test_exports_aligned_video_and_masks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "attempt"
+            source.mkdir()
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            "color=black:s=640x360:r=20", "-frames:v", "2",
+                            "-c:v", "libx264", "-threads", "1", str(source / "left.mp4")], check=True)
+            for cam in CAMS[1:]:
+                shutil.copyfile(source / "left.mp4", source / f"{cam}.mp4")
+            start, end = [0.] * 7, [.01] * 7
+            safe = {"speed_scaled": {}, "safety_peaks": {}}
+            dump(source / "rows.json", [(start, end, [0.] * 6, "inject", False, safe),
+                                        (end, end, [0.] * 6, "recover", True, safe)])
+            meta = dict(instruction="Put the nut in the tray.", steps=2, kept=True, clamps={},
+                        protective_stop=None)
+            root = Path(tmp) / "dataset"
+            self.assertEqual(write_dataset(root, [(source, meta)]), {"episodes": 1, "frames": 2})
+            index = pq.read_table(root / "meta/episodes/chunk-000/file-000.parquet").to_pylist()
+            self.assertEqual(index[0]["videos/observation.images.left/to_timestamp"], .1)
+            rows = pq.read_table(root / "data/chunk-000/file-000.parquet").to_pylist()
+            self.assertEqual(rows[0]["action"], rows[1]["observation.state"])
+            sidecar = json.loads((root / "sidecars/000000.json").read_text())
+            self.assertEqual(sidecar["learn"], [False, True])
+            self.assertEqual(sidecar["safety"], [safe, safe])
+            with self.assertRaisesRegex(ValueError, "unverified rollout"):
+                write_dataset(root, [(source, dict(meta, clamps={"joint_clamp": 1}))])
+
+
+if __name__ == "__main__":
+    unittest.main()
