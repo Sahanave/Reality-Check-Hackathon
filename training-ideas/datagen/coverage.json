@@ -1,0 +1,166 @@
+{
+  "gaps": [
+    "Explicit washer and nut tray commands; individually identified bolt sizes and starts.",
+    "Different geometry/layouts, part sizes in the correct matching seats, plausible distractors.",
+    "Ordered nut-first sequences and alternatives to repeated public bolt-first sequence.",
+    "Verified visible failure and corrective behavior, not just successful endpoints.",
+    "Repeated layouts across randomized public rooms, lighting and camera variation."
+  ],
+  "limits": "Real recovery and exact sizes are unannotated, not zero. Sim part counts include decoys.",
+  "sources": {
+    "fixture": {
+      "counts": {
+        "instruction": {
+          "Insert the bolt nearer the tray into the hole that matches its size, then seat the nut in the hex pocket that matches its size.": 1,
+          "Insert the shorter bolt into the hole that matches its size, then seat the nut in the hex pocket that matches its size.": 4,
+          "Insert the smaller bolt into its hole and seat the nut in its hex pocket.": 1,
+          "Insert the smaller bolt into the hole that matches its size, then seat the nut in the hex pocket that matches its size.": 2,
+          "Place the nut in the hex pocket that matches its size and the smaller bolt in the hole that matches its size.": 8,
+          "Put the smaller bolt in the hole that matches its size and the nut in the hex pocket that matches its size.": 2,
+          "Put the smaller of the two bolts in its matching hole, then the nut in its matching hex pocket.": 3,
+          "Seat the nut in its hex pocket and the smaller bolt in its hole.": 9,
+          "Seat the smaller bolt in its matching hole and the nut in its matching hex pocket.": 8
+        },
+        "lighting": {
+          "4500\u20134999 K": 4,
+          "5000\u20135499 K": 6,
+          "5500\u20135999 K": 14,
+          "6000\u20136499 K": 9,
+          "6500\u20136999 K": 5
+        },
+        "order": {
+          "bolt_m16x50>nut_m30": 38
+        },
+        "outcome": {
+          "success": 38
+        },
+        "part": {
+          "bolt_m16x50": 38,
+          "bolt_m24x70": 38,
+          "nut_m30": 38,
+          "washer_m12": 10,
+          "washer_m16": 8,
+          "washer_m20": 14
+        },
+        "recovery": {
+          "not labeled recovery": 38
+        },
+        "scene": {
+          "industrial_bay": 11,
+          "office": 10,
+          "real_cell": 10,
+          "workshop": 7
+        },
+        "seat": {
+          "bore_m16": 38,
+          "hex_m30": 38
+        },
+        "size": {
+          "12": 10,
+          "16": 46,
+          "20": 14,
+          "24": 38,
+          "30": 38
+        }
+      },
+      "episodes": 38,
+      "frames": 23731,
+      "repo": "RA-1-618/reality-check-public-task2-fixture",
+      "revision": "508e2f681faf887bb3fbe6b373f6a8743482a52a"
+    },
+    "m1": {
+      "counts": {
+        "instruction": {
+          "Carry the bolt over to the tray.": 2,
+          "Drop the bolt into the tray.": 1,
+          "Move the bolt to the tray.": 7,
+          "Place the bolt in the tray.": 2,
+          "Put the bolt in the tray.": 4,
+          "Set the bolt down in the tray.": 4
+        },
+        "lighting": {
+          "4500\u20134999 K": 3,
+          "5000\u20135499 K": 4,
+          "5500\u20135999 K": 4,
+          "6000\u20136499 K": 5,
+          "6500\u20136999 K": 4
+        },
+        "order": {
+          "single": 20
+        },
+        "outcome": {
+          "success": 20
+        },
+        "part": {
+          "bolt_m30x100": 20,
+          "nut_m12": 11,
+          "nut_m16": 5,
+          "nut_m20": 7
+        },
+        "recovery": {
+          "not labeled recovery": 20
+        },
+        "scene": {
+          "industrial_bay": 2,
+          "office": 3,
+          "real_cell": 5,
+          "workshop": 10
+        },
+        "seat": {
+          "tray": 20
+        },
+        "size": {
+          "12": 11,
+          "16": 5,
+          "20": 7,
+          "30": 20
+        }
+      },
+      "episodes": 20,
+      "frames": 3500,
+      "repo": "RA-1-618/reality-check-m1-bolt-to-tray",
+      "revision": "6875d8a301bb6b57b45e6da31400fda6593283cf"
+    },
+    "real": {
+      "counts": {
+        "instruction": {
+          "Move the object from the table into the tray.": 50,
+          "Pick the bolt and insert it into the matching round hole on the fixture.": 18,
+          "Pick the hex nut and seat it in the matching hexagonal pocket on the fixture.": 25
+        },
+        "lighting": {
+          "unquantified": 93
+        },
+        "order": {
+          "single": 93
+        },
+        "outcome": {
+          "task_success": 93
+        },
+        "part": {
+          "bolt": 57,
+          "hex_nut": 25,
+          "washer_or_small_nut": 11
+        },
+        "recovery": {
+          "not annotated": 93
+        },
+        "scene": {
+          "physical real_cell": 93
+        },
+        "seat": {
+          "bore": 18,
+          "hex": 25,
+          "tray": 50
+        },
+        "size": {
+          "unknown": 93
+        }
+      },
+      "episodes": 93,
+      "frames": 23121,
+      "repo": "w3joe/reality-check-dataset",
+      "revision": "2eb5cd598faf0d3289081b6f3a0e5fbc12bc406f"
+    }
+  }
+}
