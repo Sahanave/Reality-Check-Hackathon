@@ -34,6 +34,20 @@ class Scene:
 
 
 class InstructionTest(unittest.TestCase):
+    def test_object_modifiers_aliases_and_robot_base_grounding(self):
+        spec = parse_rules("Put the screw next to you in its socket first, then put the nut farthest from the tray in its slot.")
+        self.assertEqual(spec, GoalSpec((Goal("bolt", "nearest:robot", None, "matching_bore"),
+                                         Goal("nut", "farthest:tray", None, "matching_hex")), True))
+        scene = Scene(["bolt_m24x70", "nut_m36", "nut_m24", "bolt_m16x50"])
+        _, _, goals, ordered = ground_spec(spec, scene)
+        self.assertTrue(ordered)
+        self.assertEqual([(goal.part, goal.seat) for goal in goals],
+                         [("bolt_m24x70", "bore_m24"), ("nut_m24", "hex_m24")])
+        self.assertEqual(parse_rules("Put the ring closest to the robot in the tray."),
+                         GoalSpec((Goal("washer", "nearest:robot", None, "tray"),), False))
+        self.assertIsNone(parse_rules("Pick up the bolt next to me and the screw next to me."))
+        self.assertIsNone(parse_rules("Pick up the bolt next to you."))
+
     def test_classified_goal_labels_and_fallback(self):
         labels = "ordered\nnut | none | largest | matching_hex\nbolt | m16 | nearest:tray | matching_bore"
         spec = decode_slots(labels)

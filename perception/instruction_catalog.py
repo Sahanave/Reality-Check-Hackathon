@@ -5,7 +5,7 @@ from functools import lru_cache
 from itertools import product
 import re
 
-from .instructions import DESTINATIONS, KINDS, PARTS, PICKS, SIZES, Goal, GoalSpec, parse_rules
+from .instructions import DESTINATIONS, KINDS, LABEL_SEMANTICS, PARTS, PICKS, SIZES, Goal, GoalSpec, parse_rules
 
 
 NUMBER_PROMPT = (
@@ -14,7 +14,7 @@ NUMBER_PROMPT = (
     "A tray used as a landmark is not the destination. Keep explicit order, including A after B "
     "(B goes first). 'And' is unordered unless there is a sequence word. Do not add a size or "
     "comparison the user did not give. If no sentence is equivalent, choose 0. "
-    "Return just the number, no punctuation or other text."
+    "Return just the number, no punctuation or other text.\n" + LABEL_SEMANTICS
 )
 _ALIASES = {
     **dict.fromkeys(("small", "smaller", "short", "shorter", "shortest"), "smallest"),
@@ -23,10 +23,13 @@ _ALIASES = {
     **dict.fromkeys(("farther", "further", "furthest"), "farthest"),
     "hole": "bore", "holes": "bore", "recess": "pocket", "pockets": "pocket",
     "bolts": "bolt", "nuts": "nut", "washers": "washer",
+    "screw": "bolt", "screws": "bolt", "ring": "washer", "rings": "washer",
+    "spacer": "washer", "spacers": "washer", "socket": "bore", "sockets": "bore",
+    "slot": "pocket", "slots": "pocket",
 }
 _WORDS = set(KINDS) | {"smallest", "largest", "nearest", "farthest", "bore",
-                        "pocket", "fixture", "tray"}
-_SEQUENCE = r"\b(?:then|next|finally|second|before|after|first)\b"
+                        "pocket", "fixture", "robot", "tray"}
+_SEQUENCE = r"\b(?:then|next(?! to\b)|finally|second|before|after|first)\b"
 _BOUNDARY = re.compile(_SEQUENCE + r"|\band\b|[.,;]")
 
 
@@ -61,6 +64,7 @@ def canonical_sentence(spec):
 @lru_cache(maxsize=8192)
 def _features(text):
     text = re.sub(r"\bm[ -]*(\d+)(?:[×x]\d+)?\b", r"m\1", text.casefold())
+    text = re.sub(r"\bnext to you\b", "nearest robot", text)
     words = [_ALIASES.get(w, w) for w in re.findall(r"\w+", text)]
     return Counter(w for w in words if w in _WORDS or re.fullmatch(r"m\d+", w))
 

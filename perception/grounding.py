@@ -28,8 +28,12 @@ def _choices(goal, poses, preferred):
             return [choose(parts, key=lambda part: int(_size(part)[1:]))]
     elif ":" in goal.pick and parts:
         pick, landmark = goal.pick.split(":")
-        target = (np.asarray(poses.scene["fixture"][:2]) if landmark == "fixture"
-                  else poses.get_seat(landmark)["centre"][:2])
+        if landmark == "robot":
+            target = np.zeros(2)
+        elif landmark == "fixture":
+            target = np.asarray(poses.scene["fixture"][:2])
+        else:
+            target = poses.get_seat(landmark)["centre"][:2]
         choose = min if pick == "nearest" else max
         return [choose(parts, key=lambda part: np.linalg.norm(
             np.asarray(poses.get(part)["centre"][:2]) - target))]

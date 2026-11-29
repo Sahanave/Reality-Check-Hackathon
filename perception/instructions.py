@@ -12,7 +12,7 @@ SIZES = {kind: {part.split("_")[1].split("x")[0] for part in PARTS
                 if part.startswith(kind + "_")} for kind in KINDS}
 DESTINATIONS = {"bolt": ("tray", "matching_bore"),
                 "nut": ("tray", "matching_hex"), "washer": ("tray",)}
-LANDMARKS = ("fixture", *SEATS)
+LANDMARKS = ("fixture", "robot", *SEATS)
 PICKS = {"any", "smallest", "largest"} | {
     f"{pick}:{landmark}" for pick in ("nearest", "farthest") for landmark in LANDMARKS
 }
@@ -69,7 +69,7 @@ SEAT = re.compile(r"\b(tray|holes?|bores?|(?:hex\s+)?(?:pockets?|recess(?:es)?))
 LANDMARK = re.compile(
     r"\b(near(?:er|est)?|clos(?:er|est)|farth?(?:er|est)|furth(?:er|est))"
     r"\s+(?:(?:to|from)\s+)?(?:the\s+)?"
-    r"(?:(m[\s-]*\d+)\s+)?(tray|fixture|holes?|bores?|(?:hex\s+)?pockets?)\b"
+    r"(?:(m[\s-]*\d+)\s+)?(tray|fixture|robot|holes?|bores?|(?:hex\s+)?pockets?)\b"
 )
 
 
@@ -79,7 +79,7 @@ def _goal(text, default_seat=None):
     if reference:
         direction, size, landmark = reference.groups()
         landmark = landmark.rstrip("s")
-        if landmark not in ("tray", "fixture"):
+        if landmark not in ("tray", "fixture", "robot"):
             if not size:
                 return None
             landmark = ("hex_" if "pocket" in landmark else "bore_") + re.sub(r"[\s-]", "", size)
@@ -136,6 +136,13 @@ def parse_rules(instruction):
     text = re.sub(r"\s+", " ", instruction.casefold()).strip()
     if re.search(r"\b(?:not|never|except)\b|n['’]t\b", text):
         return None
+    if re.search(r"\b(?:next to|near(?:est|er)?(?: to)?|close(?:st|r)?(?: to)?|far(?:thest|ther)? from) me\b", text):
+        return None
+    text = re.sub(r"\bnext to you\b", "nearest to the robot", text)
+    text = re.sub(r"\bscrews?\b", "bolt", text)
+    text = re.sub(r"\b(?:rings?|spacers?)\b", "washer", text)
+    text = re.sub(r"\bsocket(?: holes?)?s?\b", "bore", text)
+    text = re.sub(r"\b(?:hex )?slots?\b", "hex pocket", text)
     for match in re.finditer(r"\b(before|after)\b", text):
         left, right = text[:match.start()], text[match.end():]
         initial = not left.strip(" ,.")
@@ -148,7 +155,7 @@ def parse_rules(instruction):
             reverse = (match[0] == "after") != initial
             return GoalSpec(b + a if reverse else a + b, True)
     text = re.sub(r"\band\s+(?=then\b)", "", text)
-    chunks = re.split(r"\b(?:then|next|finally|second)\b", text)
+    chunks = re.split(r"\b(?:then|next(?! to\b)|finally|second)\b", text)
     chunks = [chunk.strip(" ,.;") for chunk in chunks if chunk.strip(" ,.;")]
     if len(chunks) == 1 and re.search(r"\bfirst\b", text):
         candidates = re.split(r"[.;,]|\band\b", chunks[0], maxsplit=1)
@@ -160,6 +167,14 @@ def parse_rules(instruction):
     flat = tuple(goal for group in goals for goal in group)
     return GoalSpec(flat, len(chunks) > 1 or
                     (len(flat) > 1 and bool(re.search(r"\bfirst\b", text))))
+
+
+LABEL_SEMANTICS = (
+    "Keep modifiers bound to the part they describe, even when pickup and placement are "
+    "mentioned in separate clauses. In this kit screw means bolt; ring and spacer mean washer; "
+    "socket means bore; slot means hex pocket. 'Next to you' means nearest to the robot base. "
+    "The speaker's position ('next to me') is unknown. Do not invent a missing destination."
+)
 
 
 SYSTEM_PROMPT = (
@@ -174,12 +189,12 @@ SYSTEM_PROMPT = (
     '3. Use pick "any" unless the instruction selects a size rank or location. '
     'Smaller/shorter means "smallest"; larger/longer means "largest". '
     'Comparing distance uses "nearest:<landmark>" or "farthest:<landmark>". '
-    'Landmarks: tray, fixture, bore_m16, bore_m24, bore_m30, hex_m24, hex_m30, hex_m36. '
+    'Landmarks: tray, fixture, robot, bore_m16, bore_m24, bore_m30, hex_m24, hex_m30, hex_m36. '
     'Size is null unless that goal explicitly states an M size. Copy only that size as "m24", '
     'for example. Do not copy sizes across goals. "Matching" and "its own" do not specify a size.\n'
     '4. "And" alone is unordered. "Then", "first", "next", "before", and "after" explicitly '
     'order actions. List goals in execution order: A after B executes B first.\n'
-    'If the instruction cannot be represented, return {}.'
+    'If the instruction cannot be represented, return {}.\n' + LABEL_SEMANTICS
 )
 EXAMPLES = (
     ("Drop the bolt closest to the tray into its hole.",
@@ -213,7 +228,8 @@ SLOT_PROMPT = (
     "seat: tray, matching_bore, matching_hex. Hole/bore always means matching_bore; "
     "pocket, hex pocket and hex recess always mean matching_hex. Never turn these into tray.\n"
     "And alone is unordered. Then, first, next, before and after are ordered. "
-    "List goals in execution order (A after B means B first). If no equivalent exists, output none."
+    "List goals in execution order (A after B means B first). If no equivalent exists, output none.\n"
+    + LABEL_SEMANTICS
 )
 
 
