@@ -47,6 +47,10 @@ The matrix exercises bolt-first and nut-first orders with a transport drop, an X
 
 ### Load recovery chunks for training
 
+Each frame pairs the measured, pre-step joint position and gripper opening in `observation.state` with the
+absolute joint target and gripper command sent for that step in `action`. Earlier measured-state action
+labels cannot be re-exported by this version. Regenerate those rollouts under a new run ID.
+
 `training_index.json` stores the clean action ranges per episode in the local shard. Use the checkpoint's **training** action offsets, not the number of actions executed per inference call. For example, the [pinned π0.5 checkpoint](https://huggingface.co/Sahana16/rc-qwen-pi0-weights/blob/08c0ab1ea8151d30c0045a68b1b7b3c88f6a9bca/pi05/config.json) predicts 16 actions; the policy YAML executes only 8.
 
 ```python

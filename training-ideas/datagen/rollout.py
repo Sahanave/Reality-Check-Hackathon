@@ -21,6 +21,7 @@ from synth.placements import GraspFailure, Placement, Waypoint, placement
 from synth.poses import Pose
 from synth.safety import ArmSafety, FLANGE_SPEED_LIMIT
 
+from export import ACTION_ENCODING
 from failure_evidence import biased_grasp_executed
 from specs import check_instructions, make_task
 
@@ -94,8 +95,7 @@ class Recorder:
         self.rows = []
         self.writers = {}
 
-    def write(self, before, action, result, phase, learn):
-        after = result.obs
+    def write(self, before, target, action, result, phase, learn):
         for cam in self.cameras:
             frame = before.images[cam]
             if frame.shape != (360, 640, 3):
@@ -109,7 +109,7 @@ class Recorder:
                     stdin=subprocess.PIPE,
                 )
             self.writers[cam].stdin.write(frame.tobytes())
-        self.rows.append(([*before.joint_pos, before.gripper], [*after.joint_pos, action.gripper],
+        self.rows.append(([*before.joint_pos, before.gripper], [*target, action.gripper],
                           list(before.joint_vel), phase, bool(learn), result.limits))
 
     def close(self):
@@ -150,7 +150,7 @@ def episode(spec, seed, failure, root):
                 raise Rejected("invalid teacher command")
             action = JointDelta(list(dq), float(opening))
             last = env.step(action)
-            rec.write(before, action, last, phase, learn)
+            rec.write(before, env.target, action, last, phase, learn)
             before = last.obs
             limits.update(last.limits.get("speed_scaled", {}))
             if env.protective_stop or not np.isfinite(env.data.qpos).all():
@@ -335,6 +335,7 @@ def episode(spec, seed, failure, root):
             env.close()
     metadata = {"spec": spec, "seed": seed, "failure": failure, "room": room,
                 "instruction": task.instruction, "events": events, "steps": len(rec.rows),
+                "action_encoding": ACTION_ENCODING,
                 "kept": bool(success and injected and recovered and not env.protective_stop),
                 "success": success, "injected": injected, "recovered": recovered,
                 "reason": reason, "clamps": dict(limits), "protective_stop": env.protective_stop,
