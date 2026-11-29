@@ -69,7 +69,13 @@ class InsertionTest(unittest.TestCase):
                 return phase
             driver._move = move
             phases = []
-            for phase in insert(driver, wp, goal):
+            actions = insert(driver, wp, goal)
+            while True:
+                try:
+                    phase = next(actions)
+                except StopIteration as result:
+                    release = result.value
+                    break
                 if phase == "insert_lower":
                     self.assertLessEqual(p["ee_pos"][2] - arm.q[2], .004 + 1e-12)
                 phases.append(phase)
@@ -84,7 +90,8 @@ class InsertionTest(unittest.TestCase):
             self.assertEqual(driver.events[0]["steps"], len(expected))
             self.assertGreaterEqual(budget - driver.steps, 32)
             if budget == 37:
-                np.testing.assert_allclose(arm.q[:3], [-.01, 0., 0.])
+                np.testing.assert_allclose(arm.q[:3], [-.01, 0., high])
+                np.testing.assert_allclose(release.pos, arm.q[:3])
                 self.assertEqual(len(driver.events[0]["probes"]), 1)
 
     def test_pocket_probe_holds_at_first_stall(self):
@@ -114,9 +121,10 @@ class InsertionTest(unittest.TestCase):
         actions = insert(driver, wp, goal)
         self.assertEqual(next(actions), "insert_probe")
         self.assertAlmostEqual(arm.q[2], .016)
+        proprio["ee_pos"][2] = .019
         with self.assertRaises(StopIteration) as result:
             next(actions)
-        self.assertAlmostEqual(result.exception.value.pos[2], .016)
+        self.assertAlmostEqual(result.exception.value.pos[2], .019)
         self.assertEqual(driver.steps, 1)
 
     def test_bore_returns_to_best_when_next_probe_costs_more(self):

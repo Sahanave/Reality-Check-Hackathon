@@ -87,6 +87,10 @@ def insert(driver, wp, goal):
         yield from play(commands)
         return True
 
+    def measured_palm():
+        p = source.proprio
+        return Pose(np.array(p["ee_pos"]), palm_rotation(p["ee_quat"]))
+
     def measure(tcp, xy, yaw):
         measured = float(source.proprio["ee_pos"][2])
         excess = measured - tcp.pos[2]
@@ -116,12 +120,12 @@ def insert(driver, wp, goal):
                 return command
             previous = command
 
-    def retry(tcp, current):
+    def retry(tcp):
         # Rise from the actual stopped height. Rotate about the part centre
         # only after the jaws clear that height.
-        p = source.proprio
-        raised = np.asarray(p["ee_pos"]) + [0., 0., LIFT]
-        up = Pose(raised, palm_rotation(p["ee_quat"]))
+        current = measured_palm()
+        raised = current.pos + [0., 0., LIFT]
+        up = Pose(raised, current.rot)
         travel = tcp.pos.copy()
         travel[2] = max(raised[2], tcp.pos[2] + LIFT)
         approach = [("insert_raise", up, 2), ("insert_shift", Pose(travel, tcp.rot), 2)]
@@ -146,14 +150,14 @@ def insert(driver, wp, goal):
     # seated part. First lower to the palm height derived from the grip.
     final = yield from lower(base, "insert_probe", 6)
     if final is None:
-        return wp.tcp
+        return measured_palm() if pocket else wp.tcp
     best = final_target = base
     best_high = high = measure(base, np.zeros(3), 0.)
     if high > HEIGHT_TOL:
         for xy, yaw in spiral(pocket=pocket):
             rot = yaw_matrix(yaw) @ orientation
             candidate = Pose(centre + xy - rot @ offset, rot)
-            attempted = yield from retry(candidate, final)
+            attempted = yield from retry(candidate)
             if attempted is None:
                 if record["budget_limited"]:
                     break
@@ -166,8 +170,8 @@ def insert(driver, wp, goal):
                 break
         if (high > HEIGHT_TOL and final_target is not best
                 and not (pocket and record["budget_limited"])):
-            attempted = yield from retry(best, final)
+            attempted = yield from retry(best)
             if attempted is not None:
                 final = attempted
     record["finished"] = True
-    return final
+    return measured_palm() if pocket and high > HEIGHT_TOL else final
