@@ -282,28 +282,38 @@ def _messages(prompt, examples, instruction):
     return messages
 
 
-class QwenInstructionParser:
+def _gpt_oss_final(raw):
+    _, channel, answer = raw.rpartition("<|channel|>final<|message|>")
+    return answer.split("<|return|>", 1)[0] if channel else ""
+
+
+class GptOssInstructionParser:
     def __init__(self, weights):
         import torch
-        from transformers import AutoModelForCausalLM, AutoTokenizer
+        from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, Mxfp4Config
 
         self.torch = torch
-        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        if not torch.cuda.is_available():
+            raise RuntimeError("GPT-OSS requires a CUDA GPU")
+        self.device = "cuda:0"
+        config = AutoConfig.from_pretrained(weights, local_files_only=True)
+        if config.model_type != "gpt_oss":
+            raise ValueError("Expected a local GPT-OSS checkpoint")
         self.tokenizer = AutoTokenizer.from_pretrained(weights, local_files_only=True)
         self.model = AutoModelForCausalLM.from_pretrained(
-            weights, local_files_only=True, dtype="auto").to(self.device).eval()
-
-    def generate(self, messages, max_new_tokens=160):
-        text = self.tokenizer.apply_chat_template(messages, tokenize=False,
-                                                 add_generation_prompt=True)
-        inputs = self.tokenizer(text, return_tensors="pt", add_special_tokens=False).to(self.device)
-        with self.torch.inference_mode():
-            ids = self.model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
-                                      temperature=None, top_p=None, top_k=None)
-        return self.tokenizer.decode(ids[0, inputs.input_ids.shape[1]:], skip_special_tokens=True)
+            weights, local_files_only=True, config=config, dtype="auto",
+            device_map={"": self.device}, quantization_config=Mxfp4Config(dequantize=True)).eval()
+        torch.cuda.synchronize()
 
     def parse(self, instruction):
-        return decode_spec(self.generate(json_messages(instruction)))
+        text = self.tokenizer.apply_chat_template(json_messages(instruction), tokenize=False,
+                                                 add_generation_prompt=True, reasoning_effort="low")
+        inputs = self.tokenizer(text, return_tensors="pt", add_special_tokens=False).to(self.device)
+        with self.torch.inference_mode():
+            ids = self.model.generate(**inputs, max_new_tokens=384, do_sample=False,
+                                      temperature=None, top_p=None, top_k=None)
+        raw = self.tokenizer.decode(ids[0, inputs.input_ids.shape[1]:], skip_special_tokens=False)
+        return decode_spec(_gpt_oss_final(raw))
 
 
 class ClassifiedInstructionParser:

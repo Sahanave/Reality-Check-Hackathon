@@ -9,7 +9,9 @@ import numpy as np
 from .camera_poses import CameraPoses
 from .grounding import ground_spec, ground_template
 from .instruction_catalog import InstructionCatalog, canonical_sentence
-from .instructions import ClassifiedInstructionParser, Goal, GoalSpec, decode_slots, decode_spec, parse_rules
+from .instructions import (
+    ClassifiedInstructionParser, Goal, GoalSpec, _gpt_oss_final, decode_slots, decode_spec, parse_rules,
+)
 from .kinematics import arm_model
 from .policy import TrackedPolicy
 from .tracked_control import TrackedControl
@@ -34,6 +36,14 @@ class Scene:
 
 
 class InstructionTest(unittest.TestCase):
+    def test_gpt_oss_only_decodes_the_final_channel(self):
+        spec = '{"goals":[{"kind":"nut","pick":"any","size":null,"seat":"tray"}],"ordered":false}'
+        reasoning = f"<|channel|>analysis<|message|>{spec}<|end|><|start|>assistant"
+        self.assertIsNone(decode_spec(_gpt_oss_final(reasoning)))
+        raw = f"{reasoning}<|channel|>final<|message|>{spec}<|return|>"
+        self.assertEqual(decode_spec(_gpt_oss_final(raw)), GoalSpec((Goal("nut", "any", None, "tray"),), False))
+        self.assertIsNone(decode_spec(_gpt_oss_final(raw.replace(spec, "{}", 2))))
+
     def test_object_modifiers_aliases_and_robot_base_grounding(self):
         spec = parse_rules("Put the screw next to you in its socket first, then put the nut farthest from the tray in its slot.")
         self.assertEqual(spec, GoalSpec((Goal("bolt", "nearest:robot", None, "matching_bore"),

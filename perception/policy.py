@@ -13,7 +13,7 @@ from synth.control import ArmController
 
 from .camera_poses import CameraPoses
 from .grounding import ground_spec, ground_template
-from .instructions import QwenInstructionParser, parse_rules
+from .instructions import GptOssInstructionParser, parse_rules
 from .kinematics import BASE_Z, HOME_Q, arm_model
 from .tracked_control import TrackedControl
 from .tracked_poses import TrackedPoses
@@ -51,6 +51,7 @@ def _refines(candidate, rules):
 
 class TrackedPolicy(Policy):
     def load(self):
+        load_started = perf_counter()
         root = Path(os.environ.get("RC_WEIGHTS_DIR", "/weights"))
         weights = root / "perception"
         self.camera = CameraPoses(weights=str(weights))
@@ -67,8 +68,12 @@ class TrackedPolicy(Policy):
         if (root / "lm").is_dir():
             started = perf_counter()
             try:
-                self.lm = QwenInstructionParser(root / "lm")
-                print(f"instruction-lm load device={self.lm.device} seconds={perf_counter() - started:.3f}",
+                self.lm = GptOssInstructionParser(root / "lm")
+                cuda = self.lm.torch.cuda
+                print(f"instruction-lm load device={self.lm.device} seconds={perf_counter() - started:.3f} "
+                      f"policy_seconds={perf_counter() - load_started:.3f} "
+                      f"combined_allocated_mib={cuda.memory_allocated() / 1024**2:.1f} "
+                      f"combined_peak_reserved_mib={cuda.max_memory_reserved() / 1024**2:.1f}",
                       flush=True)
             except (ImportError, OSError, RuntimeError, ValueError) as exc:
                 print(f"Text parser unavailable ({type(exc).__name__}); using rules", flush=True)
