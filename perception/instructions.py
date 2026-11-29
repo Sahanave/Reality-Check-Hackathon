@@ -136,9 +136,12 @@ def parse_rules(instruction):
     text = re.sub(r"\s+", " ", instruction.casefold()).strip()
     if re.search(r"\b(?:not|never|except)\b|n['’]t\b", text):
         return None
-    if re.search(r"\b(?:next to|near(?:est|er)?(?: to)?|close(?:st|r)?(?: to)?|far(?:thest|ther)? from) me\b", text):
+    address = (r"\b(next to|near(?:est|er)?(?: to)?|clos(?:e|est|er)(?: to)?|"
+               r"(?:far(?:thest|ther)?|furth(?:er|est)) from) (me|you)\b")
+    if any(match[2] == "me" for match in re.finditer(address, text)):
         return None
-    text = re.sub(r"\bnext to you\b", "nearest to the robot", text)
+    text = re.sub(address, lambda m: "farthest from the robot" if m[1].startswith(("far", "fur"))
+                  else "nearest to the robot", text)
     text = re.sub(r"\bscrews?\b", "bolt", text)
     text = re.sub(r"\b(?:rings?|spacers?)\b", "washer", text)
     text = re.sub(r"\bsocket(?: holes?)?s?\b", "bore", text)
@@ -154,6 +157,12 @@ def parse_rules(instruction):
         if a and b:
             reverse = (match[0] == "after") != initial
             return GoalSpec(b + a if reverse else a + b, True)
+        reference = re.fullmatch(r"(?:the )?(bolt|nut|washer)", right.strip(" ,.;"))
+        if not initial and len(a) == 2 and reference:
+            same = tuple(goal for goal in a if goal.kind == reference[1])
+            other = tuple(goal for goal in a if goal.kind != reference[1])
+            if same and other:
+                return GoalSpec(same + other if match[0] == "after" else other + same, True)
     text = re.sub(r"\band\s+(?=then\b)", "", text)
     chunks = re.split(r"\b(?:then|next(?! to\b)|finally|second)\b", text)
     chunks = [chunk.strip(" ,.;") for chunk in chunks if chunk.strip(" ,.;")]

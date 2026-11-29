@@ -45,6 +45,9 @@ class InstructionTest(unittest.TestCase):
                          [("bolt_m24x70", "bore_m24"), ("nut_m24", "hex_m24")])
         self.assertEqual(parse_rules("Put the ring closest to the robot in the tray."),
                          GoalSpec((Goal("washer", "nearest:robot", None, "tray"),), False))
+        self.assertEqual(parse_rules("Put the screw in its socket; the ring closest to you goes in the tray, before the screw."),
+                         GoalSpec((Goal("washer", "nearest:robot", None, "tray"),
+                                   Goal("bolt", "any", None, "matching_bore")), True))
         self.assertIsNone(parse_rules("Pick up the bolt next to me and the screw next to me."))
         self.assertIsNone(parse_rules("Pick up the bolt next to you."))
 
