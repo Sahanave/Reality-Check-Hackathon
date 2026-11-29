@@ -137,24 +137,27 @@ class InstructionTest(unittest.TestCase):
         target = ground_template(exact, poses)[2][0]
         self.assertEqual((target.name, target.part, target.seat), ("nut", "nut_m36", "hex_m36"))
 
-    def test_unknown_id_runs_lm_first_then_falls_back_to_rules(self):
+    def test_unknown_id_uses_lm_when_rules_cannot_parse_and_rejects_conflicts(self):
         policy = TrackedPolicy()
         policy.model = arm_model()
         policy.camera = object.__new__(CameraPoses)
         policy.camera._bind({}, ())
         policy.tasks = TASKS
-        policy.lm = SimpleNamespace(parse=Mock(return_value=parse_rules("Fit the short bolt in its hole.")))
-        instruction = "Please drop the M33 washer into the tray."
+        policy.lm = SimpleNamespace(parse=Mock(return_value=parse_rules("Put the washer in the tray.")))
+        instruction = "Pop the circular spacer into the receptacle."
         episode = policy._episode(dict(task_id="3", instruction=instruction))
         policy.lm.parse.assert_called_once_with(instruction)
         parts = ["bolt_m16x50", "washer_m33"]
         episode.poses.parts = Scene(parts).parts
         goals, _ = episode.driver.ground(partial=False)
-        self.assertEqual(goals[0].part, "bolt_m16x50")
-        episode = policy._episode(dict(task_id="3", instruction=instruction))
-        episode.poses.parts = Scene(["washer_m33"]).parts
-        goals, _ = episode.driver.ground(partial=False)
         self.assertEqual(goals[0].part, "washer_m33")
+        policy.lm.parse.return_value = parse_rules("Put the bolt and the nut in the tray.")
+        episode = policy._episode(dict(task_id="3", instruction=
+            "Insert the smaller bolt in its own hole and put the nut in its pocket."))
+        episode.poses.parts = Scene(["bolt_m16x50", "bolt_m24x70", "nut_m36"]).parts
+        goals, _ = episode.driver.ground(partial=False)
+        self.assertEqual([(goal.part, goal.seat) for goal in goals],
+                         [("bolt_m16x50", "bore_m16"), ("nut_m36", "hex_m36")])
 
     def test_dispatch_waits_for_scan_before_grounding(self):
         policy = TrackedPolicy()

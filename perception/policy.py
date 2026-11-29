@@ -1,6 +1,6 @@
 """Schema-v3 HTTP entry point for the camera-guided public skills."""
 
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
 import json
 import os
@@ -71,6 +71,11 @@ class TrackedPolicy(Policy):
             except (RuntimeError, ValueError) as exc:
                 print(f"Text parser failed ({type(exc).__name__}); using rules", flush=True)
         rule_spec = parse_rules(instruction)
+        if lm_spec is not None and rule_spec is not None and lm_spec != rule_spec:
+            same_unordered_goals = (not lm_spec.ordered and not rule_spec.ordered
+                                    and Counter(lm_spec.goals) == Counter(rule_spec.goals))
+            if not same_unordered_goals:
+                lm_spec = None
         specs = tuple(dict.fromkeys(s for s in (lm_spec, rule_spec) if s is not None))
         if not specs and template is None:
             return None
