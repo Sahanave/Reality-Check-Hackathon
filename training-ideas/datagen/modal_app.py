@@ -1,12 +1,14 @@
 """Bounded GPU rollout fan-out; only the CPU language node receives the API key."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import re
 import shutil
 import sys
+import time
 
 import modal
 
@@ -60,13 +62,29 @@ def run_job(root, job):
     return json.loads((dst / "meta.json").read_text())
 
 
-@app.function(image=image, gpu="A100", cpu=2, timeout=900, max_containers=8, volumes={"/out": volume})
+@app.function(image=image, gpu="A100", cpu=2, timeout=900, max_containers=10, volumes={"/out": volume})
 def worker(run_id, job):
     paths()
     volume.reload()
     result = run_job(Path("/out") / run_id, job)
     volume.commit()
     return result
+
+
+def run_batch_job(args):
+    paths()
+    root, deadline, job = args
+    return run_job(root, job) if time.time() < deadline else None
+
+
+@app.function(image=image, gpu="A100", cpu=6, timeout=180, max_containers=10, volumes={"/out": volume})
+def batch_worker(run_id, jobs, deadline):
+    volume.reload()
+    root = Path("/out") / run_id
+    with ProcessPoolExecutor(max_workers=3, mp_context=multiprocessing.get_context("spawn")) as pool:
+        results = list(pool.map(run_batch_job, ((root, deadline, job) for job in jobs)))
+    volume.commit()
+    return [row for row in results if row is not None]
 
 
 @app.function(image=image, cpu=1, timeout=150, secrets=secrets)
@@ -88,22 +106,29 @@ def publisher(run_id, rows, gap):
 
 @app.local_entrypoint()
 def main(run_id: str, specs: int = 10, seeds: int = 2, rounds: int = 1, budget: int = 40,
-         output: str = "", coverage: str = "", stub: bool = False, fixture: bool = False):
+         output: str = "", coverage: str = "", stub: bool = False, fixture: bool = False,
+         rollout_deadline: int = 0, target_kept: int = 0, parallel_rollouts: bool = False):
     sys.path[:0] = [str(HERE), str(REPO), str(ENGINE)]
     from graph import request, run
     from specs import FAILURES, examples, fixture_examples
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", run_id):
         raise ValueError("run-id must be a simple name")
-    if not (1 <= specs <= 30 and 1 <= seeds <= 64 and 1 <= rounds <= 10 and 1 <= budget <= 2000):
+    if not (1 <= specs <= 30 and 1 <= seeds <= 64 and 1 <= rounds <= 10 and 1 <= budget <= 4000
+            and 0 <= target_kept <= budget):
         raise ValueError("invalid run bounds")
+    if parallel_rollouts and not rollout_deadline:
+        raise ValueError("parallel rollouts require a rollout deadline")
     root = Path(output).expanduser() if output else REPO.parent / f"rc-datagen-{run_id}"
     gap = json.loads((Path(coverage) if coverage else HERE / "coverage.json").read_text())
     if fixture:
         specs, rounds = 2, 1
     initial = {"gap": gap, "n_specs": specs, "seeds": seeds, "max_rounds": rounds,
-               "max_episodes": budget, "criteria": dict.fromkeys(FAILURES, 2)}
+               "max_episodes": budget, "criteria": dict.fromkeys(FAILURES, target_kept or 2)}
 
     def language(node, data):
+        if rollout_deadline and time.time() >= rollout_deadline:
+            return ({"specs": []} if node == "plan" else
+                    {"stop": True, "feedback": "Rollout deadline reached; exporting completed attempts."}), {}
         if fixture:
             return ({"specs": list(fixture_examples())} if node == "plan" else
                     {"stop": True, "feedback": "Fixed two-order fixture matrix completed."}), {}
@@ -111,15 +136,38 @@ def main(run_id: str, specs: int = 10, seeds: int = 2, rounds: int = 1, budget: 
             if node == "plan":
                 return {"specs": list(examples())[:data["n_specs"]]}, {}
             return {"stop": True, "feedback": "Deterministic smoke complete."}, {}
-        if not secrets:
-            return request(node, data)
-        return language_node.remote(node, data)
+        if target_kept:
+            data = {**data, "target_kept": target_kept,
+                    "coverage_priority": (
+                        "Across rounds cover all allowed kit sizes, tray and every matching bore/hex, "
+                        "bolt-first and nut-first ordered fixture pairs, and all failure types. "
+                        "Use past coverage to fill gaps; do not stop before target_kept unless budget is exhausted."
+                    )}
+        response, usage = request(node, data) if not secrets else language_node.remote(node, data)
+        if node == "critique" and target_kept:
+            response["stop"] = (sum(data["kept_by_recovery"].values()) >= target_kept or
+                                bool(rollout_deadline and time.time() >= rollout_deadline))
+        return response, usage
 
     def collect(jobs):
         if not jobs:
             return []
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            return list(pool.map(lambda job: worker.remote(run_id, job), jobs))
+        if rollout_deadline:
+            jobs.sort(key=lambda job: (job["seed"] // 2) % seeds)
+        if parallel_rollouts:
+            def collect_batch(batch):
+                return batch_worker.remote(run_id, batch, rollout_deadline) if time.time() < rollout_deadline else []
+
+            batches = [jobs[i:i+6] for i in range(0, len(jobs), 6)]
+            with ThreadPoolExecutor(max_workers=10) as pool:
+                return [row for batch in pool.map(collect_batch, batches) for row in batch]
+
+        def run_before_deadline(job):
+            if not rollout_deadline or time.time() < rollout_deadline:
+                return worker.remote(run_id, job)
+
+        with ThreadPoolExecutor(max_workers=10 if rollout_deadline else 8) as pool:
+            return [row for row in pool.map(run_before_deadline, jobs) if row is not None]
 
     result = run(root, initial, language, collect, lambda rows, gap: publisher.remote(run_id, rows, gap),
                  run_id=run_id)

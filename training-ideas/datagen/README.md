@@ -32,7 +32,9 @@ python -m modal run training-ideas/datagen/modal_app.py \
 python -m modal volume get rc-recovery-datagen smoke /path/to/work/
 ```
 
-Resume by repeating the same command with the same run ID and output directory. The local SQLite checkpoint saves node state, and each attempt is cached by spec, seed and injection on the Modal volume. Change the run ID for any code, budget, goal, or teacher change. Raise `--rounds` to request iterative adjustments and set `--budget` to cap total attempted rollouts; proposal and critic refusals never bypass validation. Workers use A100/EGL, at most eight concurrently.
+Resume by repeating the same command with the same run ID and output directory. The local SQLite checkpoint saves node state, and each attempt is cached by spec, seed and injection on the Modal volume. Use a new run ID and output directory for any code, budget, goal, or teacher change. Checkpoints without an identifiable run ID require the original code revision to resume. Raise `--rounds` to request iterative adjustments and set `--budget` to cap total attempted rollouts; proposal and critic refusals never bypass validation. Workers use A100/EGL, at most eight concurrently by default.
+
+For a time-bounded run, set `--rollout-deadline` to a Unix timestamp in seconds. The app stops dispatching new rollouts at that cutoff, collects work already in flight, and exports the partial dataset. Leave time after the cutoff for in-flight rollouts, export and any upload. With a deadline the app uses at most ten A100 containers. The optional `--parallel-rollouts` mode runs up to three isolated simulator processes per A100. Use `--target-kept` to stop after the first completed planning round that reaches the target, subject to the attempt budget, round cap and rollout cutoff.
 
 For a deterministic fixture check rather than OpenAI-generated proposals:
 
