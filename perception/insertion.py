@@ -11,18 +11,21 @@ from .geometry import palm_rotation
 
 HEIGHT_TOL = .0025
 LIFT = .005
+POCKET_PROBE_STEP = .004
 
 
-def spiral():
+def spiral(*, pocket=False):
     """Outward spiral with 2.5 mm chords, including the first centre step."""
     angle = 0.
     previous = 0.
-    for i, radius in enumerate(np.linspace(.0025, .008, 14)):
+    radii = np.linspace(.0025, .012, 18) if pocket else np.linspace(.0025, .008, 14)
+    for i, radius in enumerate(radii):
         if previous:
             cosine = (previous**2 + radius**2 - .0025**2) / (2 * previous * radius)
             angle += np.arccos(np.clip(cosine, -1., 1.))
         offset = radius * np.array([np.cos(angle), np.sin(angle), 0.])
-        yield offset, np.deg2rad(10 if (i // 4) % 2 == 0 else -10)
+        yaw = (0, 2, -2)[i % 3] if pocket else (10 if (i // 4) % 2 == 0 else -10)
+        yield offset, np.deg2rad(yaw)
         previous = radius
 
 
@@ -32,6 +35,7 @@ def insert(driver, wp, goal):
     centre = source.seat(goal.name, goal.seat).pos
     orientation = wp.tcp.rot
     base = Pose(centre - orientation @ offset, orientation)
+    pocket = goal.seat.startswith("hex_")
     # Allow release, retreat and the score hold. An untouched next goal
     # also needs its park, approach, grasp, transport and lowering time.
     untried = sum(g.name != goal.name and not driver.attempts[g.name]
@@ -77,6 +81,25 @@ def insert(driver, wp, goal):
                                      high_mm=float(1000 * excess)))
         return excess
 
+    def lower(tcp, phase, settle):
+        command = tcp
+        previous = None
+        while True:
+            if pocket:
+                z = float(source.proprio["ee_pos"][2])
+                if z - tcp.pos[2] > POCKET_PROBE_STEP:
+                    pos = tcp.pos.copy()
+                    pos[2] = z - POCKET_PROBE_STEP
+                    command = Pose(pos, tcp.rot)
+                else:
+                    command = tcp
+            if not (yield from execute([(phase, command, settle)])):
+                return previous
+            z = float(source.proprio["ee_pos"][2])
+            if command is tcp or z - command.pos[2] > HEIGHT_TOL:
+                return command
+            previous = command
+
     def retry(tcp):
         # Rise from the actual stopped height. Rotate about the part centre
         # only after the jaws clear that height.
@@ -85,32 +108,40 @@ def insert(driver, wp, goal):
         up = Pose(raised, palm_rotation(p["ee_quat"]))
         travel = tcp.pos.copy()
         travel[2] = max(raised[2], tcp.pos[2] + LIFT)
-        return (yield from execute([("insert_raise", up, 2),
-                                    ("insert_shift", Pose(travel, tcp.rot), 2),
-                                    ("insert_lower", tcp, 5)]))
+        if not pocket:
+            return tcp if (yield from execute([("insert_raise", up, 2),
+                                               ("insert_shift", Pose(travel, tcp.rot), 2),
+                                               ("insert_lower", tcp, 5)])) else None
+        if not (yield from execute([("insert_raise", up, 2),
+                                    ("insert_shift", Pose(travel, tcp.rot), 2)])):
+            return None
+        return (yield from lower(tcp, "insert_lower", 5)) or Pose(travel, tcp.rot)
 
     # The original skills open 13 mm (nut) or 24 mm (bolt) above the
     # seated part. First lower to the palm height derived from the grip.
-    if not (yield from execute([("insert_probe", base, 6)])):
+    final = yield from lower(base, "insert_probe", 6)
+    if final is None:
         return wp.tcp
-    best = final = base
+    best = final_target = base
     best_high = high = measure(base, np.zeros(3), 0.)
     if high > HEIGHT_TOL:
-        for xy, yaw in spiral():
+        for xy, yaw in spiral(pocket=pocket):
             rot = yaw_matrix(yaw) @ orientation
             candidate = Pose(centre + xy - rot @ offset, rot)
-            if not (yield from retry(candidate)):
+            attempted = yield from retry(candidate)
+            if attempted is None:
                 if record["budget_limited"]:
                     break
                 continue
-            final = candidate
-            high = measure(final, xy, yaw)
+            final, final_target = attempted, candidate
+            high = measure(candidate, xy, yaw)
             if high < best_high:
-                best_high, best = high, final
+                best_high, best = high, candidate
             if high <= HEIGHT_TOL:
                 break
-        if high > HEIGHT_TOL and final is not best:
-            if (yield from retry(best)):
-                final = best
+        if high > HEIGHT_TOL and final_target is not best and not record["budget_limited"]:
+            attempted = yield from retry(best)
+            if attempted is not None:
+                final = attempted
     record["finished"] = True
     return final

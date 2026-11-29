@@ -21,6 +21,13 @@ class InsertionTest(unittest.TestCase):
         self.assertAlmostEqual(radius[-1], .008)
         self.assertEqual(set(np.round(np.rad2deg(yaw))), {-10., 10.})
 
+    def test_pocket_spiral_keeps_nearby_hex_angles(self):
+        points, yaw = zip(*spiral(pocket=True))
+        delta = np.diff(points, axis=0, prepend=np.zeros((1, 3)))
+        np.testing.assert_allclose(np.linalg.norm(delta, axis=1), .0025)
+        self.assertAlmostEqual(np.linalg.norm(points[-1]), .012)
+        self.assertEqual(set(np.round(np.rad2deg(yaw))), {-2., 0., 2.})
+
     def test_height_feedback_and_reserved_release(self):
         class Arm:
             def __init__(self):
@@ -37,6 +44,7 @@ class InsertionTest(unittest.TestCase):
                 (1200, .001, ["insert_probe"]),
                 (34, .008, ["insert_probe"]),
                 (1200, .008, ["insert_probe", "insert_raise", "insert_shift",
+                              "insert_lower", "insert_lower", "insert_lower",
                               "insert_lower"])):
             arm = Arm()
             p = dict(ee_pos=np.zeros(3), ee_quat=[1., 0., 0., 0.])
@@ -62,6 +70,38 @@ class InsertionTest(unittest.TestCase):
             self.assertEqual(phases, expected)
             self.assertEqual(driver.events[0]["steps"], len(expected))
             self.assertGreaterEqual(budget - driver.steps, 32)
+
+    def test_pocket_probe_holds_at_first_stall(self):
+        class Arm:
+            q = np.r_[0., 0., .02, 0., 0., 0.]
+
+            def moves(self, wp, speed):
+                self.q[:3] = wp.tcp.pos
+                yield wp, np.zeros(6)
+
+        goal = Placement("nut", "nut_m30", "hex_m30")
+        base = Pose(np.zeros(3), np.eye(3))
+        hover = Pose(np.array([0., 0., .02]), np.eye(3))
+        wp = Waypoint("place_or_insert", hover, .39, 0, goal.name, goal.part, goal.seat)
+        arm = Arm()
+        proprio = dict(ee_pos=hover.pos.copy(), ee_quat=[1., 0., 0., 0.])
+        poses = SimpleNamespace(held=SimpleNamespace(offset=base), proprio=proprio,
+                                seat=lambda *_: base)
+        driver = SimpleNamespace(poses=poses, arm=arm, events=[], steps=0,
+                                 attempts={"nut": 1}, budget=33, goals=[goal])
+
+        def move(phase, dq, opening, **unused):
+            driver.steps += 1
+            return phase
+
+        driver._move = move
+        actions = insert(driver, wp, goal)
+        self.assertEqual(next(actions), "insert_probe")
+        self.assertAlmostEqual(arm.q[2], .016)
+        with self.assertRaises(StopIteration) as result:
+            next(actions)
+        self.assertAlmostEqual(result.exception.value.pos[2], .016)
+        self.assertEqual(driver.steps, 1)
 
     def test_goal_body_to_pocket_offset_and_cache(self):
         class GoalCamera:
