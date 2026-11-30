@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pyarrow.parquet as pq
 
-from export import CAMS, dump, write_dataset
+from export import ACTION_ENCODING, CAMS, dump, write_dataset
 from failure_evidence import biased_grasp_executed
 from graph import family, jobs_for, run
 import modal_app
@@ -145,23 +145,30 @@ class ExportTests(unittest.TestCase):
             for cam in CAMS[1:]:
                 shutil.copyfile(source / "left.mp4", source / f"{cam}.mp4")
             start, end = [0.] * 7, [.01] * 7
+            target = [.02] * 6 + [.5]
             safe = {"speed_scaled": {}, "safety_peaks": {}}
-            dump(source / "rows.json", [(start, end, [0.] * 6, "inject", False, safe),
-                                        (end, end, [0.] * 6, "recover", True, safe)])
+            dump(source / "rows.json", [(start, target, [0.] * 6, "inject", False, safe),
+                                        (end, target, [0.] * 6, "recover", True, safe)])
             meta = dict(instruction="Put the nut in the tray.", steps=2, kept=True, clamps={},
-                        protective_stop=None)
+                        protective_stop=None, action_encoding=ACTION_ENCODING)
             root = Path(tmp) / "dataset"
             self.assertEqual(write_dataset(root, [(source, meta)]), {"episodes": 1, "frames": 2})
             index = pq.read_table(root / "meta/episodes/chunk-000/file-000.parquet").to_pylist()
             self.assertEqual(index[0]["videos/observation.images.left/to_timestamp"], .1)
             rows = pq.read_table(root / "data/chunk-000/file-000.parquet").to_pylist()
-            self.assertEqual(rows[0]["action"], rows[1]["observation.state"])
+            self.assertNotEqual(rows[0]["action"], rows[1]["observation.state"])
+            for observed, commanded in zip(rows[0]["action"], target):
+                self.assertAlmostEqual(observed, commanded)
+            for observed, measured in zip(rows[1]["observation.state"], end):
+                self.assertAlmostEqual(observed, measured)
             sidecar = json.loads((root / "sidecars/000000.json").read_text())
             self.assertEqual(sidecar["learn"], [False, True])
             self.assertEqual(sidecar["safety"], [safe, safe])
             self.assertEqual(chunk_indices(root, [0]), [1])
             with self.assertRaisesRegex(ValueError, "unverified rollout"):
                 write_dataset(root, [(source, dict(meta, clamps={"joint_clamp": 1}))])
+            with self.assertRaisesRegex(ValueError, "expected commanded action labels"):
+                write_dataset(root, [(source, dict(meta, action_encoding=None))])
 
 
 if __name__ == "__main__":

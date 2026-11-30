@@ -16,6 +16,7 @@ from training_index import clean_spans
 
 CAMS = ("left", "right", "wrist")
 FPS = 20
+ACTION_ENCODING = "absolute_commanded_target"
 JOINTS = ["shoulder_pan_joint", "shoulder_lift_joint", "elbow_joint",
           "wrist_1_joint", "wrist_2_joint", "wrist_3_joint"]
 DATA = "data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet"
@@ -112,11 +113,12 @@ def write_dataset(root, attempts):
         rows = json.loads((source / "rows.json").read_text())
         if not meta["kept"] or meta["protective_stop"] or any(meta["clamps"].values()) or len(rows) != n or not n:
             raise ValueError(f"unverified rollout {source}")
+        if meta.get("action_encoding") != ACTION_ENCODING:
+            raise ValueError(f"expected commanded action labels: {source}")
         state, action, velocity, phase, learn, safety = zip(*rows)
         if (any(s.get("protective_stop") or any(s["speed_scaled"].values()) for s in safety)
-                or not all(np.isfinite(v).all() for v in (state, action, velocity)) or not np.allclose(
-                    np.asarray(action)[:-1, :6], np.asarray(state)[1:, :6], atol=1e-6)):
-            raise ValueError(f"next-position label mismatch: {source}")
+                or not all(np.isfinite(v).all() for v in (state, action, velocity))):
+            raise ValueError(f"unsafe or non-finite rollout: {source}")
         data = {"observation.state": state, "observation.velocity": velocity, "action": action,
                 "timestamp": np.arange(n)/FPS, "frame_index": list(range(n)),
                 "index": list(range(offset, offset+n)), "episode_index": [ix]*n,
